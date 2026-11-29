@@ -10,6 +10,7 @@ interface CliArgs {
   frames?: string[]
   outputPath?: string
   model?: string
+  preview?: boolean
 }
 
 function parseList(value: string): string[] {
@@ -24,6 +25,10 @@ function parseArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i]
+    if (token === '--preview') {
+      parsed.preview = true
+      continue
+    }
     if (!token.startsWith('--')) {
       if (!parsed.name) parsed.name = token
       continue
@@ -135,11 +140,16 @@ async function main(): Promise<void> {
       entryState: args.entryState ?? '',
       frames: args.frames ?? [],
       outputPath: args.outputPath,
-      mode: 'write',
+      mode: args.preview ? 'preview' : 'write',
       ...(args.model ? { model: args.model } : {}),
     },
     { calledFrom: 'cli' }
   )
+
+  if (result.mode === 'preview') {
+    console.log(result.sceneSource)
+    return
+  }
 
   console.log(`Generated scene: ${result.outputPath}`)
   console.log(`Scene name: ${result.sceneName}`)

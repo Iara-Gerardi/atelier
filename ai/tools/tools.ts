@@ -1,22 +1,18 @@
 import { z } from 'zod'
-import { generateText } from 'ai'
 import { generateFrameTool } from './generate-frame'
 import { generateSceneTool } from './generate-scene'
 import { generateStateManifestTool } from './generate-states'
-import { createWrappedGatewayModel } from './lm'
-
-const model = createWrappedGatewayModel('openai/gpt-4.1-mini')
+import { generateAtelierText } from './provider'
 
 export const generateTextTool = {
   name: 'generateText',
-  description: 'Generate text using the OpenAI API',
+  description: 'Generate text using the configured Atelier AI provider',
   parameters: z.object({
     prompt: z.string(),
+    model: z.string().optional(),
   }),
-  execute: async ({ prompt }: { prompt: string }) => {
-    const result = await generateText({ model, prompt })
-    return result.text
-  },
+  execute: async ({ prompt, model }: { prompt: string; model?: string }) =>
+    generateAtelierText({ prompt, model }),
 }
 
 export { generateFrameTool, generateSceneTool, generateStateManifestTool }

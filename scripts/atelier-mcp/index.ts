@@ -12,6 +12,10 @@ import { runProjectScan } from '../../ai/tools/project-graph/run'
 import { scanProject } from '../../ai/tools/project-graph/scan'
 import { coveragePlanSchema } from '../../ai/tools/project-graph/coverage'
 import { runFrameCoverage } from '../../ai/tools/project-graph/capture'
+import { inventoryLabForFrame } from '../../ai/tools/lab/extract'
+import { interpretLabSession } from '../../ai/tools/lab/interpret'
+import { listLabExperiments } from '../../ai/tools/lab/store'
+import { dismantleLabs } from '../../ai/tools/lab/dismantle'
 
 const ATELIER_URL = process.env.ATELIER_URL ?? 'http://localhost:5173'
 const REGISTRY_URL = `${ATELIER_URL}/api/registry`
@@ -343,6 +347,69 @@ server.tool(
         : `${header}Scene file written successfully.`
 
     return { content: [{ type: 'text', text }] }
+  }
+)
+
+// lab_interpret -------------------------------------------------------------
+
+server.tool(
+  'lab_interpret',
+  'Interpret a frame and its component closure using the low-cost Lab Mode workflow to surface likely edits (styles, props, copy, constants, layout) and quick presets.',
+  {
+    frame: z.string().min(1).describe('Frame name (e.g. "HomePage", "ExampleForm")'),
+    state: z.string().default('default').describe('State key to evaluate'),
+    skipAi: z.boolean().default(false).describe('Run deterministic AST heuristic only without Jev'),
+  },
+  async ({ frame, state, skipAi }) => {
+    const rootDir = process.cwd()
+    const inventory = inventoryLabForFrame(rootDir, frame)
+    const measures = inventory.nodes.map((node) => ({
+      nodeId: node.id,
+      instances: node.repeat.kind === 'map' ? 4 : 1,
+      areaRatio: node.kind === 'style' ? 0.25 : 0.15,
+      visible: true,
+      computed: {},
+    }))
+    const session = await interpretLabSession({
+      rootDir,
+      inventory,
+      measures,
+      state,
+      variants: {},
+      skipAi,
+    })
+    return { content: [{ type: 'text', text: JSON.stringify(session, null, 2) }] }
+  }
+)
+
+// lab_list ------------------------------------------------------------------
+
+server.tool(
+  'lab_list',
+  'List stored throwaway Lab Mode experiments under .atelier/labs/.',
+  {
+    frame: z.string().optional().describe('Optional frame name filter'),
+  },
+  async ({ frame }) => {
+    const experiments = listLabExperiments(process.cwd(), frame)
+    return { content: [{ type: 'text', text: JSON.stringify(experiments, null, 2) }] }
+  }
+)
+
+// lab_dismantle -------------------------------------------------------------
+
+server.tool(
+  'lab_dismantle',
+  'Dismantle throwaway Lab Mode experiments, cached interpretations, and optional snapshots cleanly.',
+  {
+    frame: z.string().optional().describe('Frame name whose throwaway labs should be dismantled'),
+    experimentId: z.string().optional().describe('Specific stored lab experiment ID to dismantle'),
+    all: z.boolean().default(false).describe('Dismantle all throwaway labs across the repository'),
+    restoreSnapshotId: z.string().optional().describe('Optional snapshot ID to revert before dismantling'),
+  },
+  async (input) => {
+    const result = dismantleLabs(process.cwd(), input)
+    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
   }
 )
 

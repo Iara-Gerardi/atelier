@@ -13,7 +13,7 @@ export const frameId = (file: string): string => `frame:${file}`
 export const stateId = (file: string, state: string): string => `state:${file}#${state}`
 export const lineOf = (node: ts.Node): number => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1
 
-const omitted = new Set(['node_modules', '.git', '.next', '.vercel', 'coverage', 'dist', 'build', 'out', '.devtools', '.cache', 'generated', 'reports'])
+const omitted = new Set(['node_modules', '.git', '.next', '.vercel', 'coverage', 'dist', 'build', 'out', '.devtools', '.cache', 'generated', 'reports', 'labs'])
 export function projectFiles(root: string): string[] {
   let files: string[]
   try {

@@ -17,7 +17,12 @@
     "atelier:watch": "node --import tsx scripts/atelier-scan.ts --watch",
     "atelier:catalog": "node --import tsx scripts/atelier-catalog.ts",
     "atelier:coverage": "node --import tsx scripts/atelier-coverage.ts",
-    "test:graph": "vitest run ai/tools/project-graph"
+    "atelier:personalize": "node --import tsx scripts/atelier-personalize.ts",
+    "atelier:lab": "node --import tsx scripts/atelier-lab.ts",
+    "test": "vitest run ai/tools",
+    "test:graph": "vitest run ai/tools/project-graph",
+    "test:personalize": "vitest run ai/tools/personalize",
+    "test:lab": "vitest run ai/tools/lab"
   },
   "dependencies": {
     "@ai-sdk/devtools": "^1.0.40",

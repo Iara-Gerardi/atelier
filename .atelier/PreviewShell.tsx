@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { RegistryEntry, SceneEntry, StateKey } from '@/.atelier/registry/types'
 import { registry, scenes } from '@/.atelier/registry'
+import type { LabExperiment, LabSession, LabValues } from '../ai/tools/lab/schema'
 import {
   defaultVariants,
   variantAxes,
@@ -13,6 +14,8 @@ import CanvasGrid from './CanvasGrid'
 import VariantBar from './VariantBar'
 import SceneCanvas from './SceneCanvas'
 import SceneGraph from './SceneGraph'
+import LabPanel from './LabPanel'
+import { LabContext } from './LabContext'
 
 type Mode = 'frame' | 'scene' | 'canvas'
 
@@ -119,6 +122,48 @@ function resolveInitialVariants(): VariantValues {
   return { ...defaultVariants, ...parseVariantsParam(params.get('v')) }
 }
 
+function decodeLabPiece(value: string): string {
+  if (!value.includes('%')) return value
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function parseLabValues(raw: string | null): LabValues {
+  if (!raw) return {}
+  const out: LabValues = {}
+  for (const piece of raw.split(',')) {
+    const index = piece.indexOf('~')
+    if (index === -1) continue
+    const id = decodeLabPiece(piece.slice(0, index))
+    const value = decodeLabPiece(piece.slice(index + 1))
+    if (!id) continue
+    if (value === 'true') out[id] = true
+    else if (value === 'false') out[id] = false
+    else out[id] = /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : value
+  }
+  return out
+}
+
+function serializeLabValues(values: LabValues): string {
+  return Object.entries(values)
+    .map(([id, value]) => `${encodeURIComponent(id)}~${encodeURIComponent(String(value))}`)
+    .join(',')
+}
+
+function labSessionKey(session: LabSession | null): string {
+  if (!session) return ''
+  return [
+    session.frame,
+    session.state,
+    session.sourceFingerprint,
+    session.interpreter,
+    session.controls.map((control) => `${control.id}:${control.instances}`).join('|'),
+  ].join('::')
+}
+
 function groupByCategory(entries: RegistryEntry[]): Record<string, RegistryEntry[]> {
   return entries.reduce<Record<string, RegistryEntry[]>>((acc, entry) => {
     const group = acc[entry.category] ?? []
@@ -196,6 +241,23 @@ export default function PreviewShell() {
   const [activeCategories, setActiveCategories] = useState<Set<string>>(new Set())
   const [activeTags, setActiveTags] = useState<Set<string>>(new Set())
   const [sceneGraphOpen, setSceneGraphOpen] = useState(false)
+  const [labOpen, setLabOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('lab') === '1' || params.get('personalize') === '1'
+  })
+  const [labValues, setLabValues] = useState<LabValues>(() => {
+    const params = new URLSearchParams(window.location.search)
+    return parseLabValues(params.get('l') ?? params.get('p'))
+  })
+  const [labSession, setLabSession] = useState<LabSession | null>(null)
+  const [labExperiments, setLabExperiments] = useState<LabExperiment[]>([])
+  const [compareOriginal, setCompareOriginal] = useState(false)
+  const [hoveredControlId, setHoveredControlId] = useState<string | null>(null)
+  const [selectedControlId, setSelectedControlId] = useState<string | null>(null)
+  const [labRefreshToken, setLabRefreshToken] = useState(0)
+  const setSession = useCallback((next: LabSession | null) => {
+    setLabSession((prev) => (labSessionKey(prev) === labSessionKey(next) ? prev : next))
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams()
@@ -218,9 +280,12 @@ export default function PreviewShell() {
     }
     const serialized = serializeVariants(variants)
     if (serialized) params.set('v', serialized)
+    if (labOpen && selection.mode !== 'canvas') params.set('lab', '1')
+    const labSerialized = serializeLabValues(labValues)
+    if (labSerialized) params.set('l', labSerialized)
     const query = params.toString()
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname)
-  }, [selection, variants])
+  }, [selection, variants, labOpen, labValues])
 
   const frameGroups = groupByCategory(registry)
   const sceneGroups = groupScenesByCategory(scenes)
@@ -330,6 +395,56 @@ export default function PreviewShell() {
     }))
   }
 
+  useEffect(() => {
+    if (!labSession) return
+    const ids = new Set(labSession.controls.map((control) => control.id))
+    setLabValues((prev) => {
+      const next: LabValues = {}
+      let changed = false
+      for (const [id, value] of Object.entries(prev)) {
+        if (ids.has(id)) next[id] = value
+        else changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [labSession])
+
+  const labEnabled = labOpen && selection.mode !== 'canvas'
+  const labValue = useMemo(
+    () => ({
+      enabled: labEnabled,
+      values: labValues,
+      compareOriginal,
+      hotControlId: hoveredControlId ?? selectedControlId,
+      session: labSession,
+      experiments: labExperiments,
+      setHoveredControlId,
+      setSelectedControlId,
+      setSession,
+      setExperiments: setLabExperiments,
+      refreshToken: labRefreshToken,
+    }),
+    [
+      labEnabled,
+      labValues,
+      compareOriginal,
+      hoveredControlId,
+      selectedControlId,
+      labSession,
+      labExperiments,
+      setSession,
+      labRefreshToken,
+    ],
+  )
+
+  const pendingLabChanges = useMemo(() => {
+    if (!labSession) return 0
+    return labSession.controls.filter((control) => {
+      const val = labValues[control.id]
+      return val !== undefined && val !== control.default
+    }).length
+  }, [labSession, labValues])
+
   const activeFrame = registry[selection.frameIndex]
   const activeScene = scenes[selection.sceneIndex]
   const availableStates = activeFrame ? Object.keys(activeFrame.states) : []
@@ -352,6 +467,7 @@ export default function PreviewShell() {
   }
 
   return (
+    <LabContext.Provider value={labValue}>
     <div className="flex h-screen overflow-hidden font-sans text-sm">
       {/* Sidebar */}
       <aside className="flex w-60 shrink-0 flex-col overflow-y-auto bg-gray-900 py-4">
@@ -426,24 +542,52 @@ export default function PreviewShell() {
         {/* Top bar */}
         <div className="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-3">
           <span className="font-medium text-gray-800">{topBarTitle}</span>
-          {selection.mode === 'scene' ? (
-            <button
-              onClick={() => setSceneGraphOpen((o) => !o)}
-              title={sceneGraphOpen ? 'Back to scene preview' : 'Show scene paths graph'}
-              className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-            >
-              {sceneGraphOpen ? <SingleIcon /> : <GraphIcon />}
-            </button>
-          ) : (
-            <button
-              onClick={() => setMode(selection.mode === 'canvas' ? 'frame' : 'canvas')}
-              title={selection.mode === 'canvas' ? 'Back to single view' : 'Open canvas view'}
-              className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-            >
-              {selection.mode === 'canvas' ? <SingleIcon /> : <GridIcon />}
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {selection.mode !== 'canvas' && (
+              <button
+                type="button"
+                onClick={() => setLabOpen((open) => !open)}
+                aria-pressed={labOpen}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  labOpen
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                <span>Lab Mode</span>
+                {(pendingLabChanges > 0 || labExperiments.length > 0) && (
+                  <span
+                    className={`rounded-full px-1.5 py-0 text-[10px] ${
+                      labOpen ? 'bg-indigo-500 text-white' : 'bg-indigo-100 text-indigo-700'
+                    }`}
+                  >
+                    {pendingLabChanges > 0 ? pendingLabChanges : labExperiments.length}
+                  </span>
+                )}
+              </button>
+            )}
+            {selection.mode === 'scene' ? (
+              <button
+                onClick={() => setSceneGraphOpen((o) => !o)}
+                title={sceneGraphOpen ? 'Back to scene preview' : 'Show scene paths graph'}
+                className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+              >
+                {sceneGraphOpen ? <SingleIcon /> : <GraphIcon />}
+              </button>
+            ) : (
+              <button
+                onClick={() => setMode(selection.mode === 'canvas' ? 'frame' : 'canvas')}
+                title={selection.mode === 'canvas' ? 'Back to single view' : 'Open canvas view'}
+                className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+              >
+                {selection.mode === 'canvas' ? <SingleIcon /> : <GridIcon />}
+              </button>
+            )}
+          </div>
         </div>
+
+        <div className="flex flex-1 overflow-hidden">
+        <div className="flex flex-1 flex-col overflow-hidden">
 
         {/* Variant bar — only when at least one axis applies to the active frame/scene */}
         {selection.mode !== 'canvas' && relevantVariantKeys.length > 0 && (
@@ -535,7 +679,31 @@ export default function PreviewShell() {
             <CanvasGrid entries={filteredEntries} />
           </>
         )}
+        </div>
+        {labEnabled && (
+          <LabPanel
+            session={labSession}
+            loading={!labSession}
+            values={labValues}
+            experiments={labExperiments}
+            compareOriginal={compareOriginal}
+            selectedControlId={selectedControlId}
+            onChange={(id, value) => setLabValues((prev) => ({ ...prev, [id]: value }))}
+            onApplyValues={(nextValues) => setLabValues(nextValues)}
+            onToggleCompare={() => setCompareOriginal((flag) => !flag)}
+            onHover={setHoveredControlId}
+            onSelect={setSelectedControlId}
+            onRefresh={() => setLabRefreshToken((n) => n + 1)}
+            onDismantled={() => {
+              setLabValues({})
+              setCompareOriginal(false)
+              setLabRefreshToken((n) => n + 1)
+            }}
+          />
+        )}
+        </div>
       </div>
     </div>
+    </LabContext.Provider>
   )
 }

@@ -73,12 +73,13 @@ export async function reviewStateCandidatesWithJev(params: {
   const result = (await response.json()) as {
     answers?: Record<string, { noul?: unknown }>
   }
-  if (!result.answers) {
+  const answers = result.answers
+  if (!answers) {
     throw new Error('TypeSafe AI Jev validation response did not include answers.')
   }
 
   return params.candidates.map((candidate, index) => {
-    const answer = result.answers[`candidate_${index}`]
+    const answer = answers[`candidate_${index}`]
     if (typeof answer?.noul !== 'number' || answer.noul < 0 || answer.noul > 1) {
       throw new Error(`Jev returned an invalid Noul answer for candidate "${candidate.id}".`)
     }

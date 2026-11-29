@@ -6,6 +6,7 @@ import type { Plugin } from 'vite'
 import type { RegistryEntry } from './.atelier/registry/types'
 import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
 import userConfig from './atelier.config'
+import { labPlugin } from './ai/tools/lab/plugin'
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
 
 const root = __dirname
@@ -96,7 +97,7 @@ function registryApiPlugin(): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [renderCoveragePlugin(root), react(), tsconfigSyncPlugin(), registryApiPlugin()],
+  plugins: [labPlugin(root), renderCoveragePlugin(root), react(), tsconfigSyncPlugin(), registryApiPlugin()],
   css: {
     postcss: {
       plugins: [tailwindcss],
@@ -114,6 +115,11 @@ export default defineConfig(({ mode }) => ({
     ],
   },
   root: '.',
+  build: {
+    rollupOptions: {
+      input: path.resolve(root, '.atelier/index.html'),
+    },
+  },
   server: {
     port: atelier.port,
     open: '/.atelier/index.html',

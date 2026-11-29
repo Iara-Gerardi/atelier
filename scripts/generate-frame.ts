@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import path from 'node:path'
 import { runGenerateFrame } from '../ai/tools/generate-frame'
 
 interface CliArgs {
@@ -8,6 +10,7 @@ interface CliArgs {
   variants?: string[]
   outputPath?: string
   model?: string
+  preview?: boolean
 }
 
 function parseList(value: string): string[] {
@@ -22,6 +25,10 @@ function parseArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i]
+    if (token === '--preview') {
+      parsed.preview = true
+      continue
+    }
     if (!token.startsWith('--')) {
       if (!parsed.src) parsed.src = token
       continue
@@ -99,6 +106,18 @@ function usage(): string {
   ].join('\n')
 }
 
+function resolveComponentSrc(src: string): string {
+  if (src.endsWith('.tsx') || src.endsWith('.ts') || src.endsWith('.jsx') || src.endsWith('.js')) {
+    return src.startsWith('components/') ? src : `components/${src}`
+  }
+  const candidates = [
+    `components/${src}.tsx`,
+    `components/${src}/index.tsx`,
+    `components/ui/${src}.tsx`,
+  ]
+  return candidates.find((candidate) => existsSync(path.resolve(process.cwd(), candidate))) ?? candidates[0]
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))
   if (!args.src) {
@@ -107,21 +126,26 @@ async function main(): Promise<void> {
     return
   }
 
-  const componentPath = `components/${args.src}.tsx`
+  const componentPath = resolveComponentSrc(args.src)
   const result = await runGenerateFrame(
     {
       componentPath,
-      componentName: args.src,
+      componentName: path.basename(args.src).replace(/\.(tsx|ts|jsx|js)$/i, ''),
       category: args.category ?? 'Components',
       tags: args.tags ?? [],
       stateHints: args.states ?? [],
       variants: args.variants ?? [],
       outputPath: args.outputPath,
-      mode: 'write',
+      mode: args.preview ? 'preview' : 'write',
       ...(args.model ? { model: args.model } : {}),
     },
     { calledFrom: 'cli' }
   )
+
+  if (result.mode === 'preview') {
+    console.log(result.frameSource)
+    return
+  }
 
   console.log(`Generated frame: ${result.outputPath}`)
   console.log(`Component source: ${result.componentPath}`)
