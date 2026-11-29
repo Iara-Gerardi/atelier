@@ -1,7 +1,52 @@
 {
   "name": "atelier",
   "version": "0.1.0",
-  "private": true,
+  "description": "Dev-only React/Next.js component preview workbench, project graph, and low-cost Lab Mode AI tool.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Iara-Gerardi/atelier"
+  },
+  "keywords": [
+    "atelier",
+    "react",
+    "nextjs",
+    "vite",
+    "workbench",
+    "ai",
+    "lab-mode"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "bin": {
+    "atelier": "./bin/atelier.mjs"
+  },
+  "exports": {
+    ".": "./.atelier/config/index.ts",
+    "./config": "./.atelier/config/index.ts",
+    "./types": "./.atelier/registry/types.ts",
+    "./lab": "./ai/tools/lab/index.ts",
+    "./graph": "./ai/tools/project-graph/run.ts"
+  },
+  "files": [
+    "bin/",
+    "ai/tools/",
+    "scripts/",
+    ".atelier/*.ts",
+    ".atelier/*.tsx",
+    ".atelier/index.html",
+    ".atelier/tsconfig.json",
+    ".atelier/config/",
+    ".atelier/registry/",
+    ".atelier/shims/",
+    ".github/agents/",
+    ".github/skills/",
+    "vite.atelier.config.ts",
+    "atelier.config.ts",
+    "README.md",
+    "!ai/tools/**/*.test.ts"
+  ],
   "scripts": {
     "dev": "next dev",
     "build": "next build",

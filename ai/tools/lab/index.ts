@@ -1,0 +1,7 @@
+export { inventoryLabForFrame, collectLabExtraction } from './extract'
+export { interpretLabSession } from './interpret'
+export { previewLabDiff, commitLabChanges, revertLabSnapshot } from './commit'
+export { listLabExperiments, saveLabExperiment, loadLabExperiment } from './store'
+export { dismantleLabs } from './dismantle'
+export { labPlugin } from './plugin'
+export type * from './schema'
