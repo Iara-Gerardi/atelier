@@ -86,6 +86,6 @@ status: pending_verification
 
 - Write the case file **before** reporting success to the user.
 - Do **not** skip this step if the fix is "obvious" or "small".
-- Do **not** write to `verified/` — only the qa-agent promotes cases.
+- Do **not** write to `verified/` — cases are promoted only after verification.
 - Do **not** delete existing case files.
 - Do **not** write scene-derived cases by hand from this skill — always delegate the breadth coverage to `scene-coverage`. The fix-driven case stays narrow; scene-coverage owns the rest.

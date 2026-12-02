@@ -174,7 +174,7 @@ The case's `variants` front-matter still records the **entry** assignment (pre-d
 ## Rules
 
 - One case per file. Do not bundle multiple outcomes or nodes into a single case.
-- The checklist must use `- [ ]` checkboxes (the qa-agent counts them).
+- The checklist must use `- [ ]` checkboxes.
 - Every check item must be independently verifiable by reading source or running the preview — no compound checks.
 - Do not link to other cases. Each case stands alone.
 - Do not edit `source_scene` after creation. If the scene moves or is renamed, archive the case and let `scene-coverage` emit a fresh one.

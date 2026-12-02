@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { existsSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
@@ -19,7 +20,10 @@ async function main() {
   if (!url) {
     process.env.ATELIER_COVERAGE = '1'
     const { createServer } = await import('vite')
-    server = await createServer({ root, configFile: path.join(root, 'vite.atelier.config.ts'), server: { port: 0, open: false, host: '127.0.0.1' } })
+    const localConfig = path.join(root, 'vite.atelier.config.ts')
+    const configFile = existsSync(localConfig) ? localConfig : path.join(__dirname, '../vite.atelier.config.ts')
+    process.chdir(root)
+    server = await createServer({ root, configFile, server: { port: 0, open: false, host: '127.0.0.1' } })
     try { await server.listen() } catch (error) { await server.close(); throw error }
     url = server.resolvedUrls?.local[0]
     if (!url) { await server.close(); throw new Error('Could not determine preview URL') }

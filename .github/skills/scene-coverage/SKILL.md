@@ -5,7 +5,7 @@ description: "Use when: a scene file in .atelier/scenes/ is created or modified,
 
 # Scene Coverage Skill
 
-Scenes in `.atelier/scenes/*.scene.tsx` are the canonical screen-level spec for user flows in this workspace. This skill is how those specs become testable qa cases under `qa/pending/`. The `qa-agent` then runs them like any other case.
+Scenes in `.atelier/scenes/*.scene.tsx` are the canonical screen-level spec for user flows in this workspace. This skill is how those specs become testable qa cases under `qa/pending/`.
 
 You do this by reading the scene file, resolving everything it references, enumerating the per-node outcomes, and writing one case file per (node[, outcome], variant-combo). No code is executed — the agent does the symbolic enumeration.
 

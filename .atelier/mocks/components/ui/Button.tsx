@@ -171,11 +171,9 @@ export function Button(props: ButtonProps) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-10 mt-1 flex min-w-56 flex-col rounded-md border border-gray-200 bg-white py-1 shadow-lg"
+          aria-label="Scene outcomes"
+          className="absolute right-0 top-full z-10 mt-1 flex min-w-44 flex-col rounded-md border border-gray-200 bg-white py-1 shadow-lg"
         >
-          <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
-            Scene outcomes
-          </div>
           {outcomes.map((outcome) => {
             const isPrimary = outcome.id === primary.id;
             return (
@@ -183,17 +181,17 @@ export function Button(props: ButtonProps) {
                 key={outcome.id}
                 type="button"
                 role="menuitem"
+                title={outcome.description}
                 onClick={fire(outcome.id)}
-                className="flex flex-col items-start gap-0.5 px-3 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-50"
+                className="flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs font-medium text-gray-700 hover:bg-gray-50"
               >
-                <span className="flex items-center gap-1.5 font-medium">
-                  Go to {outcome.id}
-                  {isPrimary && (
-                    <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-indigo-700">
-                      Default
-                    </span>
-                  )}
-                </span>
+                <span>Go to {outcome.id}</span>
+                {isPrimary && (
+                  <>
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                    <span className="sr-only"> (default)</span>
+                  </>
+                )}
               </button>
             );
           })}

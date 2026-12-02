@@ -1,10 +1,10 @@
 {
-  "name": "atelier",
-  "version": "0.1.0",
+  "name": "@iaragerardi/atelier",
+  "version": "0.1.1",
   "description": "Dev-only React/Next.js component preview workbench, project graph, and low-cost Lab Mode AI tool.",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Iara-Gerardi/atelier"
+    "url": "git+https://github.com/Iara-Gerardi/atelier.git"
   },
   "keywords": [
     "atelier",
@@ -20,7 +20,7 @@
     "access": "public"
   },
   "bin": {
-    "atelier": "./bin/atelier.mjs"
+    "atelier": "bin/atelier.mjs"
   },
   "exports": {
     ".": "./.atelier/config/index.ts",
@@ -71,31 +71,34 @@
   },
   "dependencies": {
     "@ai-sdk/devtools": "^1.0.40",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@next/env": "^15.5.18",
     "@opentelemetry/api-logs": "^0.218.0",
     "@opentelemetry/instrumentation": "^0.218.0",
     "@opentelemetry/sdk-logs": "^0.218.0",
+    "@tailwindcss/postcss": "^4",
     "@vercel/otel": "^2.1.2",
+    "@vitejs/plugin-react": "^6.0.1",
     "ai": "^7.0.137",
     "next": "^15.5.18",
+    "playwright": "^1.59.1",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "yaml": "^2.9.1"
-  },
-  "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "@tailwindcss/postcss": "^4",
-    "@testing-library/react": "^16.3.2",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "@vitejs/plugin-react": "^6.0.1",
-    "@vitest/browser": "^4.1.5",
-    "@vitest/browser-playwright": "^4.1.5",
-    "playwright": "^1.59.1",
     "react-error-boundary": "^6.1.1",
     "tailwindcss": "^4",
     "tsx": "^4.22.3",
     "typescript": "^5",
+    "vite": "^8.0.10",
+    "yaml": "^2.9.1",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.2",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitest/browser": "^4.1.5",
+    "@vitest/browser-playwright": "^4.1.5",
     "vitest": "^4.1.5"
   }
 }

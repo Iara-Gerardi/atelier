@@ -17,7 +17,7 @@ The workbench is also the spec surface for agents. Frames, scenes, and variants 
 - **Scenes** — define multi-screen user flows in `.atelier/scenes/*.scene.tsx`; each scene wires frames together via outcomes (frame transitions) and optional gates (access control); the mocked `Button` becomes a split dropdown in scene mode automatically
 - **AI frame generation** — generate frame files from a component name with `npm run gen-frame`
 - **MCP server** — exposes the registry to agents via the Atelier MCP so they can read frames and navigate scenes programmatically
-- **Bug tracking** — fixes are documented automatically in `qa/pending/` by the agent and verified by the dedicated QA agent
+- **Bug tracking** — fixes are documented automatically in `qa/pending/` by the agent
 
 ## Stack
 

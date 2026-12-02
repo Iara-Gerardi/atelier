@@ -46,6 +46,11 @@ export interface AtelierUserConfig {
    * (read from `.env` / `.env.local`). Default: `['NEXT_PUBLIC_']`.
    */
   envPrefixes?: string[]
+  /**
+   * Enable the experimental Lab Mode UI and Vite plugin in the workbench.
+   * Can also be enabled via `ATELIER_LAB=1`. Default: `false`.
+   */
+  lab?: boolean
 }
 
 /** Fully-resolved config with absolute paths. Produced by {@link resolveConfig}. */
@@ -57,6 +62,7 @@ export interface ResolvedAtelierConfig {
   port: number
   nextShims: boolean
   envPrefixes: string[]
+  lab: boolean
 }
 
 /** A single mirrored mock discovered under the mocks directory. */
@@ -77,6 +83,7 @@ const DEFAULTS: Required<Omit<AtelierUserConfig, 'alias'>> & { alias: Record<str
   port: 5173,
   nextShims: true,
   envPrefixes: ['NEXT_PUBLIC_'],
+  lab: false,
 }
 
 /**
@@ -109,6 +116,12 @@ export function resolveConfig(
     globalCss = existsSync(abs) ? abs : null
   }
 
+  const envLab =
+    process.env.ATELIER_LAB === '1' ||
+    process.env.ATELIER_LAB === 'true' ||
+    process.env.NEXT_PUBLIC_ATELIER_LAB === '1' ||
+    process.env.NEXT_PUBLIC_ATELIER_LAB === 'true'
+
   return {
     root,
     alias: resolvedAlias,
@@ -117,6 +130,7 @@ export function resolveConfig(
     port: cfg.port ?? DEFAULTS.port,
     nextShims: cfg.nextShims ?? DEFAULTS.nextShims,
     envPrefixes: cfg.envPrefixes ?? DEFAULTS.envPrefixes,
+    lab: cfg.lab ?? (envLab || DEFAULTS.lab),
   }
 }
 

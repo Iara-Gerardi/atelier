@@ -193,41 +193,67 @@ export default function SceneCanvas({
 
   const atInitial =
     currentNodeId === scene.scene.initial && !displayedFrame && !displayedState
+  const stateDescriptions = Object.fromEntries(
+    Object.entries(frame.states).map(([k, s]) => [k, s.description]),
+  )
+  const outcomeOverride = Boolean(!redirected && overrideFrame && overrideFrame !== intendedNode.frame)
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-[11px] text-gray-500">
-        <span className="font-semibold uppercase tracking-wider text-gray-400">Node</span>
+      <div
+        role="region"
+        aria-label="Scene flow"
+        className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-[11px] text-gray-500"
+      >
+        <span className="sr-only">Active node: </span>
         <NodeBadge nodeId={currentNodeId} onClick={() => onNavigateNode(currentNodeId)} />
         {redirected && (
           <>
-            <span className="text-gray-300">→</span>
+            <span aria-hidden="true" className="text-gray-300">→</span>
             <NodeBadge nodeId={renderedNodeId} onClick={() => onNavigateNode(renderedNodeId)} />
-            <span className="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-700">
-              gate failed
+            <span
+              title="Gate redirected"
+              className="inline-flex items-center rounded-full bg-amber-50 p-1 text-amber-700"
+            >
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <rect x="2.5" y="5.5" width="7" height="5" rx="1" stroke="currentColor" strokeWidth="1.3" />
+                <path d="M4 5.5V4a2 2 0 1 1 4 0v1.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+              <span className="sr-only">Gate redirected</span>
             </span>
           </>
         )}
-        <span className="text-gray-300">/</span>
-        <span>{frameName}</span>
-        <span className="text-gray-300">@</span>
-        <span>{stateKey}</span>
-        {!redirected && overrideFrame && overrideFrame !== intendedNode.frame && (
-          <span className="ml-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
-            via outcome
-          </span>
-        )}
-        {variantKeys.length > 0 && (
-          <span className="ml-2 text-gray-400">
-            consumes: {variantKeys.map((k) => `${k}=${variants[k]}`).join(', ')}
-          </span>
+        {outcomeOverride ? (
+          <>
+            <span aria-hidden="true" className="text-gray-300">→</span>
+            <span className="font-mono text-indigo-600">
+              {frameName}
+              <span className="sr-only"> via outcome</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <span aria-hidden="true" className="text-gray-300">/</span>
+            <span>{frameName}</span>
+          </>
         )}
         <button
+          type="button"
           onClick={onRestart}
           disabled={atInitial}
-          className="ml-auto rounded-md px-2.5 py-0.5 text-[11px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-500"
+          aria-label="Restart scene"
+          title="Restart scene"
+          className="ml-auto rounded-md p-1 text-gray-500 transition-colors hover:bg-gray-200/70 hover:text-gray-800 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-500"
         >
-          Restart
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M2.5 8a5.5 5.5 0 1 0 1.4-3.7L2.5 5.7M2.5 2.5v3.2h3.2"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
       </div>
 
@@ -235,6 +261,7 @@ export default function SceneCanvas({
         <StateBar
           states={availableStates}
           activeState={stateKey}
+          descriptions={stateDescriptions}
           onChange={onStateChange}
         />
       )}

@@ -25,4 +25,7 @@ export default defineAtelierConfig({
 
   // Env prefixes exposed to the preview via process.env.*. Default ['NEXT_PUBLIC_'].
   // envPrefixes: ['NEXT_PUBLIC_'],
+
+  // Experimental Lab Mode UI and Vite plugin. Default false (can also set ATELIER_LAB=1).
+  // lab: false,
 })

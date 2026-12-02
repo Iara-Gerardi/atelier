@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { registry } from './registry'
 import type { RegistryEntry, SceneEntry, SceneNode, StateKey } from './registry/types'
 import type { VariantKey, VariantValues } from './variants'
+import FigmaCanvas from './FigmaCanvas'
+import { useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
 
 interface SceneGraphProps {
   scene: SceneEntry
@@ -14,12 +16,20 @@ interface Screen {
   key: string
   frame: string
   state: StateKey
-  /** Present when this screen is a scene node (navigable). */
+  /** Present when this screen corresponds to a scene node. */
   nodeId?: string
-  /** True when this is a node screen whose gate fails under the variant. */
+  /** True when this node's gate currently fails under `variants`. */
   gatedOut?: boolean
   level: number
   row: number
+}
+
+interface PlacedScreen extends Screen {
+  taskKey: string
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 interface Edge {
@@ -29,15 +39,13 @@ interface Edge {
   kind: 'outcome' | 'gate'
 }
 
-// Card + layout geometry.
-const CARD_W = 264
-const PREVIEW_H = 176
-const HEADER_H = 40
-const CARD_H = HEADER_H + PREVIEW_H
-const COL_W = CARD_W + 120
-const ROW_H = CARD_H + 56
-const PAD = 36
-const SCALE = 0.34
+const PAD_X = 56
+const PAD_Y = 56
+const HEADER_OFFSET = 24
+const COL_GAP = 168
+const ROW_GAP = 84
+const PLACEHOLDER_W = 320
+const PLACEHOLDER_H = 180
 
 function passesGate(node: SceneNode, variants: VariantValues): boolean {
   if (!node.gate) return true
@@ -51,23 +59,22 @@ function passesGate(node: SceneNode, variants: VariantValues): boolean {
 const screenKey = (frame: string, state: StateKey) => `${frame}\u0000${state}`
 
 /**
- * Walk the scene under the CURRENT variant assignment and produce a directed
- * graph of *screens* (frame@state). Gates are evaluated live: a node whose
- * gate fails is drawn dimmed with a dashed edge to its fallback; every
- * non-no-op outcome becomes an arrow to the target screen. Screens are then
- * layered (longest-path columns) and rowed for an auto-layout canvas.
+ * Walk every node, outcome, and gate fallback in the scene so Scene Overview
+ * always displays ALL screens/states of the scene (even when a node's gate
+ * fails under the active variant assignment).
  */
 function buildGraph(
   scene: SceneEntry,
   variants: VariantValues,
 ): { screens: Screen[]; edges: Edge[] } {
   const nodes = scene.scene.nodes
-  const okNodeByScreen = new Map<string, { id: string; node: SceneNode }>()
-  const gatedByScreen = new Map<string, { id: string; node: SceneNode }>()
+  const nodeByScreen = new Map<string, { id: string; node: SceneNode; gated: boolean }>()
+
   for (const [id, node] of Object.entries(nodes)) {
     const k = screenKey(node.frame, node.state)
-    if (passesGate(node, variants)) okNodeByScreen.set(k, { id, node })
-    else gatedByScreen.set(k, { id, node })
+    if (!nodeByScreen.has(k)) {
+      nodeByScreen.set(k, { id, node, gated: !passesGate(node, variants) })
+    }
   }
 
   const screens = new Map<string, Screen>()
@@ -78,14 +85,13 @@ function buildGraph(
   function addScreen(frame: string, state: StateKey): string {
     const k = screenKey(frame, state)
     if (!screens.has(k)) {
-      const ok = okNodeByScreen.get(k)
-      const gated = gatedByScreen.get(k)
+      const meta = nodeByScreen.get(k)
       screens.set(k, {
         key: k,
         frame,
         state,
-        nodeId: ok?.id ?? gated?.id,
-        gatedOut: !!gated,
+        nodeId: meta?.id,
+        gatedOut: meta?.gated ?? false,
         level: 0,
         row: 0,
       })
@@ -95,44 +101,49 @@ function buildGraph(
   }
 
   function addEdge(from: string, to: string, label: string, kind: Edge['kind']) {
-    const id = `${from}|${to}|${label}`
+    const id = `${from}|${to}|${label}|${kind}`
     if (edgeSet.has(id)) return
     edgeSet.add(id)
     edges.push({ from, to, label, kind })
   }
 
   const initialNode = nodes[scene.scene.initial]
-  if (!initialNode) return { screens: [], edges: [] }
-  const seedKey = addScreen(initialNode.frame, initialNode.state)
+  const seedKey = initialNode ? addScreen(initialNode.frame, initialNode.state) : null
+
+  for (const node of Object.values(nodes)) {
+    addScreen(node.frame, node.state)
+  }
 
   while (queue.length) {
     const k = queue.shift() as string
-    const ok = okNodeByScreen.get(k)
-    if (ok) {
-      for (const o of (ok.node.outcomes ?? []).filter((o) => o.frame !== ok.node.frame)) {
-        const tk = addScreen(o.frame, o.state)
-        addEdge(k, tk, o.id, 'outcome')
-      }
+    const meta = nodeByScreen.get(k)
+    if (!meta) continue
+
+    for (const o of (meta.node.outcomes ?? []).filter((o) => o.frame !== meta.node.frame)) {
+      const tk = addScreen(o.frame, o.state)
+      addEdge(k, tk, o.id, 'outcome')
     }
-    const gated = gatedByScreen.get(k)
-    if (gated) {
-      const fb = gated.node.fallback
-      const fbNode = fb ? nodes[fb] : undefined
+
+    if (meta.node.fallback) {
+      const fbNode = nodes[meta.node.fallback]
       if (fbNode) {
         const fk = addScreen(fbNode.frame, fbNode.state)
-        addEdge(k, fk, gated.node.gateTrigger ?? 'gate failed', 'gate')
+        addEdge(k, fk, 'fallback', 'gate')
       }
     }
   }
 
-  // Longest-path layering so a screen always sits to the right of its parents.
+  // Longest-path layering (cycle-safe) so child screens sit to the right of parents.
   const level = new Map<string, number>()
   for (const k of screens.keys()) level.set(k, 0)
-  level.set(seedKey, 0)
+  if (seedKey) level.set(seedKey, 0)
+
+  const maxDepth = Math.max(1, screens.size - 1)
   for (let i = 0; i < screens.size; i++) {
     let changed = false
     for (const e of edges) {
-      const want = (level.get(e.from) ?? 0) + 1
+      if (e.from === e.to) continue
+      const want = Math.min(maxDepth, (level.get(e.from) ?? 0) + 1)
       if (want > (level.get(e.to) ?? 0)) {
         level.set(e.to, want)
         changed = true
@@ -161,223 +172,324 @@ function visibleVariantsFor(
   return Object.fromEntries(keys.map((k) => [k, variants[k]])) as Partial<VariantValues>
 }
 
-function ScreenCard({
-  screen,
-  variants,
-  onNavigateNode,
-}: {
-  screen: Screen
-  variants: VariantValues
-  onNavigateNode: (nodeId: string) => void
-}) {
-  const entry = registry.find((e) => e.name === screen.frame)
-  const stateObj =
-    entry?.states[screen.state] ?? (entry ? entry.states[Object.keys(entry.states)[0]] : undefined)
-  const visibleVariants = visibleVariantsFor(entry, variants)
-
-  const headerInner = (
-    <>
-      {screen.nodeId && (
-        <span
-          className={`font-mono text-[10px] ${
-            screen.gatedOut ? 'text-gray-400 line-through' : 'text-indigo-600'
-          }`}
-        >
-          {screen.nodeId}
-        </span>
-      )}
-      <span
-        className="truncate text-[11px] text-gray-600"
-        title={`${screen.frame} @ ${screen.state}`}
-      >
-        {screen.frame} <span className="text-gray-400">@ {screen.state}</span>
-      </span>
-      {screen.gatedOut && (
-        <span className="ml-auto shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[9px] font-medium text-amber-700">
-          gated
-        </span>
-      )}
-    </>
-  )
-
-  const navigable = !!screen.nodeId && !screen.gatedOut
-
-  return (
-    <div
-      className={`absolute overflow-hidden rounded-xl border bg-white shadow-sm ${
-        screen.gatedOut ? 'border-dashed border-amber-300 opacity-70' : 'border-gray-200'
-      }`}
-      style={{ left: PAD + screen.level * COL_W, top: PAD + screen.row * ROW_H, width: CARD_W }}
-    >
-      {navigable ? (
-        <button
-          onClick={() => onNavigateNode(screen.nodeId!)}
-          title={`Go to node ${screen.nodeId}`}
-          className="flex w-full items-center gap-1.5 border-b border-gray-100 bg-gray-50 px-2.5 text-left transition-colors hover:bg-indigo-50"
-          style={{ height: HEADER_H }}
-        >
-          {headerInner}
-        </button>
-      ) : (
-        <div
-          className="flex items-center gap-1.5 border-b border-gray-100 bg-gray-50 px-2.5"
-          style={{ height: HEADER_H }}
-        >
-          {headerInner}
-        </div>
-      )}
-      <div className="relative overflow-hidden bg-white" style={{ height: PREVIEW_H }}>
-        <div
-          className="pointer-events-none flex items-center justify-center p-6"
-          style={{
-            width: CARD_W / SCALE,
-            height: PREVIEW_H / SCALE,
-            transform: `scale(${SCALE})`,
-            transformOrigin: 'top left',
-          }}
-        >
-          {stateObj ? (
-            stateObj.render({ variants: visibleVariants })
-          ) : (
-            <span className="text-2xl text-gray-300">frame not found</span>
-          )}
-        </div>
-      </div>
-    </div>
-  )
+function serializeVisibleVariants(
+  entry: RegistryEntry | undefined,
+  variants: VariantValues,
+): string {
+  const keys = (entry?.variants ?? []) as readonly VariantKey[]
+  return keys.map((k) => `${k}=${variants[k]}`).join(',')
 }
 
 export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGraphProps) {
   const { screens, edges } = useMemo(() => buildGraph(scene, variants), [scene, variants])
 
-  const relevantKeys = useMemo(() => {
-    const out = new Set<VariantKey>()
-    for (const node of Object.values(scene.scene.nodes)) {
-      const frames = new Set<string>([node.frame, ...(node.outcomes ?? []).map((o) => o.frame)])
-      for (const frameName of frames) {
-        const entry = registry.find((e) => e.name === frameName)
-        for (const key of entry?.variants ?? []) out.add(key as VariantKey)
+  const tasks: SnapshotTask[] = useMemo(() => {
+    const out: SnapshotTask[] = []
+    for (const screen of screens) {
+      const entry = registry.find((e) => e.name === screen.frame)
+      const stateObj =
+        entry?.states[screen.state] ??
+        (entry ? entry.states[Object.keys(entry.states)[0]] : undefined)
+      if (!entry || !stateObj) continue
+      const vSig = serializeVisibleVariants(entry, variants)
+      const visible = visibleVariantsFor(entry, variants)
+      out.push({
+        key: `scene-screen::${screen.frame}::${screen.state}::${vSig}`,
+        render: () => stateObj.render({ variants: visible }),
+      })
+    }
+    return out
+  }, [screens, variants])
+
+  const { snapshots, stage } = useFrozenSnapshots(tasks)
+
+  const { placed, byKey, contentWidth, contentHeight, initialReady } = useMemo(() => {
+    const columns = new Map<number, Screen[]>()
+    let maxLevel = 0
+    for (const s of screens) {
+      maxLevel = Math.max(maxLevel, s.level)
+      const col = columns.get(s.level) ?? []
+      col.push(s)
+      columns.set(s.level, col)
+    }
+
+    const sizeOf = (s: Screen) => {
+      const entry = registry.find((e) => e.name === s.frame)
+      const vSig = serializeVisibleVariants(entry, variants)
+      const taskKey = `scene-screen::${s.frame}::${s.state}::${vSig}`
+      const snap = snapshots[taskKey]
+      return {
+        taskKey,
+        width: snap?.width ?? PLACEHOLDER_W,
+        height: snap?.height ?? PLACEHOLDER_H,
       }
     }
-    return [...out]
-  }, [scene])
 
-  const byKey = useMemo(() => new Map(screens.map((s) => [s.key, s])), [screens])
-  const maxLevel = screens.reduce((m, s) => Math.max(m, s.level), 0)
-  const maxRow = screens.reduce((m, s) => Math.max(m, s.row), 0)
-  const width = PAD * 2 + maxLevel * COL_W + CARD_W
-  const height = PAD * 2 + maxRow * ROW_H + CARD_H
+    const colWidths = new Map<number, number>()
+    const colHeights = new Map<number, number>()
+    let tallestCol = 0
+
+    for (let lvl = 0; lvl <= maxLevel; lvl++) {
+      const col = columns.get(lvl) ?? []
+      let w = 0
+      let h = 0
+      col.forEach((s, idx) => {
+        const sz = sizeOf(s)
+        w = Math.max(w, sz.width)
+        h += sz.height + (idx > 0 ? ROW_GAP : 0)
+      })
+      colWidths.set(lvl, w)
+      colHeights.set(lvl, h)
+      tallestCol = Math.max(tallestCol, h)
+    }
+
+    const colX = new Map<number, number>()
+    let runX = PAD_X
+    for (let lvl = 0; lvl <= maxLevel; lvl++) {
+      const w = colWidths.get(lvl) ?? 0
+      colX.set(lvl, runX)
+      if (w > 0) runX += w + COL_GAP
+    }
+
+    const placedList: PlacedScreen[] = []
+    for (let lvl = 0; lvl <= maxLevel; lvl++) {
+      const col = columns.get(lvl) ?? []
+      const colH = colHeights.get(lvl) ?? 0
+      let curY = PAD_Y + HEADER_OFFSET + Math.round((tallestCol - colH) / 2)
+      const x = colX.get(lvl) ?? PAD_X
+
+      for (const s of col) {
+        const sz = sizeOf(s)
+        placedList.push({
+          ...s,
+          taskKey: sz.taskKey,
+          x,
+          y: curY,
+          width: sz.width,
+          height: sz.height,
+        })
+        curY += sz.height + ROW_GAP
+      }
+    }
+
+    const map = new Map(placedList.map((p) => [p.key, p]))
+    const totalW = Math.max(PAD_X * 2, runX - COL_GAP + PAD_X)
+    const totalH = Math.max(PAD_Y * 2, PAD_Y * 2 + HEADER_OFFSET + tallestCol)
+    const allMeasured = tasks.every((t) => Boolean(snapshots[t.key]))
+
+    return {
+      placed: placedList,
+      byKey: map,
+      contentWidth: totalW,
+      contentHeight: totalH,
+      initialReady: allMeasured,
+    }
+  }, [screens, variants, snapshots, tasks])
+
+  if (screens.length === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-[#f5f5f5] text-sm text-gray-400">
+        No screens defined in this scene.
+      </div>
+    )
+  }
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden bg-gray-50">
-      <div className="z-10 flex flex-wrap items-center gap-2 border-b border-gray-100 bg-white px-6 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">
-          Scene map
-        </span>
-        <span className="rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600">
-          {screens.length} {screens.length === 1 ? 'screen' : 'screens'}
-        </span>
-        {relevantKeys.length > 0 && (
-          <span className="ml-2 flex flex-wrap items-center gap-1 text-[10px] text-gray-500">
-            given
-            {relevantKeys.map((k) => (
-              <code key={k} className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-indigo-700">
-                {k}={variants[k]}
-              </code>
-            ))}
-          </span>
-        )}
-      </div>
+    <>
+      {stage}
+      <FigmaCanvas
+        contentWidth={contentWidth}
+        contentHeight={contentHeight}
+        fitKey={`scene-overview::${scene.name}`}
+        readyToFit={initialReady}
+      >
+        {/* Prototype flow connectors */}
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          width={contentWidth}
+          height={contentHeight}
+        >
+          <defs>
+            <marker
+              id="scene-arrow-outcome"
+              markerWidth="8"
+              markerHeight="8"
+              refX="6"
+              refY="3"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M0 0 L6 3 L0 6 Z" fill="#0d99ff" />
+            </marker>
+            <marker
+              id="scene-arrow-gate"
+              markerWidth="8"
+              markerHeight="8"
+              refX="6"
+              refY="3"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M0 0 L6 3 L0 6 Z" fill="#f59e0b" />
+            </marker>
+          </defs>
+          {edges.map((e, i) => {
+            const from = byKey.get(e.from)
+            const to = byKey.get(e.to)
+            if (!from || !to) return null
+            const sx = from.x + from.width
+            const sy = from.y + from.height / 2
+            const tx = to.x
+            const ty = to.y + to.height / 2
+            const dx = Math.max(56, Math.abs(tx - sx) * 0.45)
+            const isGate = e.kind === 'gate'
+            return (
+              <g key={i}>
+                <circle
+                  cx={sx}
+                  cy={sy}
+                  r={3.5}
+                  fill="#ffffff"
+                  stroke={isGate ? '#f59e0b' : '#0d99ff'}
+                  strokeWidth={1.5}
+                />
+                <path
+                  d={`M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`}
+                  fill="none"
+                  stroke={isGate ? '#f59e0b' : '#0d99ff'}
+                  strokeWidth={1.5}
+                  strokeDasharray={isGate ? '5 4' : undefined}
+                  markerEnd={`url(#${isGate ? 'scene-arrow-gate' : 'scene-arrow-outcome'})`}
+                />
+              </g>
+            )
+          })}
+        </svg>
 
-      <div className="relative flex-1 overflow-auto">
-        {screens.length === 0 ? (
-          <p className="p-6 text-sm text-gray-500">No reachable screens for this scene.</p>
-        ) : (
-          <div className="relative" style={{ width, height }}>
-            <svg className="pointer-events-none absolute inset-0" width={width} height={height}>
-              <defs>
-                <marker
-                  id="arrow-outcome"
-                  markerWidth="8"
-                  markerHeight="8"
-                  refX="6"
-                  refY="3"
-                  orient="auto"
-                  markerUnits="userSpaceOnUse"
-                >
-                  <path d="M0 0 L6 3 L0 6 Z" className="fill-indigo-400" />
-                </marker>
-                <marker
-                  id="arrow-gate"
-                  markerWidth="8"
-                  markerHeight="8"
-                  refX="6"
-                  refY="3"
-                  orient="auto"
-                  markerUnits="userSpaceOnUse"
-                >
-                  <path d="M0 0 L6 3 L0 6 Z" className="fill-amber-400" />
-                </marker>
-              </defs>
-              {edges.map((e, i) => {
-                const from = byKey.get(e.from)
-                const to = byKey.get(e.to)
-                if (!from || !to) return null
-                const sx = PAD + from.level * COL_W + CARD_W
-                const sy = PAD + from.row * ROW_H + CARD_H / 2
-                const tx = PAD + to.level * COL_W
-                const ty = PAD + to.row * ROW_H + CARD_H / 2
-                const dx = Math.max(50, Math.abs(tx - sx) / 2)
-                const gate = e.kind === 'gate'
-                return (
-                  <path
-                    key={i}
-                    d={`M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`}
-                    fill="none"
-                    className={gate ? 'stroke-amber-400' : 'stroke-indigo-400'}
-                    strokeWidth={1.5}
-                    strokeDasharray={gate ? '4 3' : undefined}
-                    markerEnd={`url(#${gate ? 'arrow-gate' : 'arrow-outcome'})`}
+        {/* Minimal connector labels */}
+        {edges.map((e, i) => {
+          const from = byKey.get(e.from)
+          const to = byKey.get(e.to)
+          if (!from || !to) return null
+          const sx = from.x + from.width
+          const sy = from.y + from.height / 2
+          const tx = to.x
+          const ty = to.y + to.height / 2
+          const isGate = e.kind === 'gate'
+          return (
+            <span
+              key={i}
+              title={isGate ? 'Gate fallback' : undefined}
+              className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border text-[10px] font-medium shadow-xs ${
+                isGate
+                  ? 'border-amber-200 bg-amber-50/95 p-1 text-amber-700'
+                  : 'border-sky-200 bg-white/95 px-2 py-0.5 text-[#0d99ff]'
+              }`}
+              style={{ left: (sx + tx) / 2, top: (sy + ty) / 2 }}
+            >
+              {isGate ? (
+                <>
+                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <rect x="2.5" y="5.5" width="7" height="5" rx="1" stroke="currentColor" strokeWidth="1.3" />
+                    <path d="M4 5.5V4a2 2 0 1 1 4 0v1.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                  </svg>
+                  <span className="sr-only">Gate fallback</span>
+                </>
+              ) : (
+                e.label
+              )}
+            </span>
+          )
+        })}
+
+        {/* Screen UI artboards */}
+        {placed.map((screen) => {
+          const snap = snapshots[screen.taskKey]
+          const navigable = Boolean(screen.nodeId)
+
+          return (
+            <div
+              key={screen.key}
+              style={{
+                position: 'absolute',
+                left: screen.x,
+                top: screen.y - HEADER_OFFSET,
+                width: screen.width,
+              }}
+            >
+              <div
+                data-canvas-interactive="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mb-1.5 flex items-center gap-1.5 whitespace-nowrap"
+                style={{ height: HEADER_OFFSET - 6 }}
+              >
+                {navigable ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateNode(screen.nodeId!)}
+                    title={`Open node "${screen.nodeId}" in live scene`}
+                    className="flex items-center gap-1.5 truncate text-[11px] font-medium text-gray-500 transition-colors hover:text-[#0d99ff]"
+                  >
+                    <span>{screen.frame}</span>
+                    <span aria-hidden="true" className="text-gray-300">/</span>
+                    <span className="text-gray-400">{screen.state}</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5 truncate text-[11px] font-medium text-gray-500">
+                    <span>{screen.frame}</span>
+                    <span aria-hidden="true" className="text-gray-300">/</span>
+                    <span className="text-gray-400">{screen.state}</span>
+                  </div>
+                )}
+                {screen.gatedOut && (
+                  <span
+                    title="Gate failed under active variants"
+                    className="inline-flex items-center rounded bg-amber-100/80 p-0.5 text-amber-700"
+                  >
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <rect x="2.5" y="5.5" width="7" height="5" rx="1" stroke="currentColor" strokeWidth="1.3" />
+                      <path d="M4 5.5V4a2 2 0 1 1 4 0v1.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                    </svg>
+                    <span className="sr-only">Gated</span>
+                  </span>
+                )}
+              </div>
+
+              <div
+                onDoubleClick={
+                  navigable ? () => onNavigateNode(screen.nodeId!) : undefined
+                }
+                title={
+                  navigable
+                    ? `Double-click to open "${screen.nodeId}" in live scene`
+                    : `${screen.frame} / ${screen.state}`
+                }
+                style={{ width: screen.width, height: screen.height }}
+                className={`relative transition-shadow ${
+                  screen.gatedOut ? 'opacity-75' : ''
+                } ${
+                  navigable
+                    ? 'hover:ring-1 hover:ring-[#0d99ff]/60 hover:ring-offset-1 hover:ring-offset-[#f5f5f5]'
+                    : ''
+                }`}
+              >
+                {snap ? (
+                  <div
+                    className="pointer-events-none"
+                    dangerouslySetInnerHTML={{ __html: snap.html }}
                   />
-                )
-              })}
-            </svg>
-
-            {edges.map((e, i) => {
-              const from = byKey.get(e.from)
-              const to = byKey.get(e.to)
-              if (!from || !to) return null
-              const sx = PAD + from.level * COL_W + CARD_W
-              const sy = PAD + from.row * ROW_H + CARD_H / 2
-              const tx = PAD + to.level * COL_W
-              const ty = PAD + to.row * ROW_H + CARD_H / 2
-              const gate = e.kind === 'gate'
-              return (
-                <span
-                  key={i}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[9px] font-medium shadow-sm ${
-                    gate
-                      ? 'border-amber-200 bg-amber-50 text-amber-700'
-                      : 'border-indigo-200 bg-white text-indigo-600'
-                  }`}
-                  style={{ left: (sx + tx) / 2, top: (sy + ty) / 2 }}
-                >
-                  {e.label}
-                </span>
-              )
-            })}
-
-            {screens.map((s) => (
-              <ScreenCard
-                key={s.key}
-                screen={s}
-                variants={variants}
-                onNavigateNode={onNavigateNode}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+                ) : (
+                  <div
+                    style={{ width: screen.width, height: screen.height }}
+                    className="animate-pulse rounded-lg bg-gray-200/70"
+                  />
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </FigmaCanvas>
+    </>
   )
 }

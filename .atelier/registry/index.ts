@@ -18,8 +18,8 @@ type SceneModule = {
   meta: SceneMeta
 }
 
-const frameMods = import.meta.glob<FrameModule>('../mocks/**/*.frame.tsx', { eager: true })
-const sceneMods = import.meta.glob<SceneModule>('../scenes/**/*.scene.tsx', { eager: true })
+const frameMods = import.meta.glob<FrameModule>('atelier:mocks/**/*.frame.tsx', { eager: true })
+const sceneMods = import.meta.glob<SceneModule>('atelier:scenes/**/*.scene.tsx', { eager: true })
 
 export const registry: RegistryEntry[] = Object.values(frameMods).map((mod) => ({
   ...mod.meta,

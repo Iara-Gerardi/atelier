@@ -167,11 +167,13 @@ export default function LabFrame({
       ref={ref}
       data-atelier-frame={frameName}
       data-atelier-state={stateKey}
-      data-lab-root={frameName}
-      onClick={selectFromTarget}
+      data-lab-root={lab.enabled ? frameName : undefined}
+      onClick={lab.enabled ? selectFromTarget : undefined}
       className="relative flex flex-1 items-center justify-center overflow-auto bg-white p-10"
     >
-      <style>{`[data-lab-hot]{outline:2px solid #4f46e5;outline-offset:2px;}`}</style>
+      {lab.enabled && (
+        <style>{`[data-lab-hot]{outline:2px solid #4f46e5;outline-offset:2px;}`}</style>
+      )}
       {lab.enabled && error && (
         <div className="absolute right-4 top-4 max-w-sm rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {error}

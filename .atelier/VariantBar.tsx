@@ -11,10 +11,11 @@ export default function VariantBar({ keys, values, onChange }: VariantBarProps) 
   if (keys.length === 0) return null
 
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-        Variants
-      </span>
+    <div
+      role="region"
+      aria-label="Variants"
+      className="flex flex-wrap items-center gap-3 border-b border-gray-200 bg-gray-50 px-4 py-2"
+    >
       {keys.map((key) => {
         const axis = variantAxes[key]
         return (

@@ -5,14 +5,14 @@ Snapshot of what exists today. Update when a pillar materially changes.
 ## Built and working
 
 - **Core engine** — registry auto-discovery (`.atelier/registry/`), frames, scenes, variants, mocked `Button`, Vite aliases (`vite.atelier.config.ts`), registry API at `/api/registry`.
-- **Visualization** — `.atelier/PreviewShell.tsx` with frame / scene / canvas modes, `StateBar`, `VariantBar`, `SceneCanvas`, `ComponentCanvas`, `CanvasGrid`. **Lab Mode** (`LabFrame`, `LabPanel`, `ai/tools/lab/`) interprets component code + live DOM to rank editable style, prop, copy, layout, and constant controls, saves throwaway UI experiments, previews/commits codebase diffs, and dismantles throwaway labs.
+- **Visualization** — `.atelier/PreviewShell.tsx` with frame / scene / canvas modes, `StateBar`, `VariantBar`, `SceneCanvas`, `ComponentCanvas`, `CanvasGrid`. **Lab Mode** (`LabFrame`, `LabPanel`, `ai/tools/lab/`, feature-flagged off by default via `lab: false` / `ATELIER_LAB=1`) interprets component code + live DOM to rank editable style, prop, copy, layout, and constant controls, saves throwaway UI experiments, previews/commits codebase diffs, and dismantles throwaway labs.
 - **AI frame generator** — `ai/tools/frame-generator/` + CLI (`npm run gen-frame`) + MCP tool, with deterministic fallback when the LLM is unavailable.
 - **Cheap state manifests** — deterministic JSX/TSX AST extraction plus one Jev validation request (`npm run gen-states` / `generate_states`); see [state-manifests.md](./state-manifests.md).
 - **Project graph** — directed source/Atelier references, derived feature usages, impact reports and optional cached Jev review (`atelier:scan`, `atelier:watch`, `atelier:catalog`).
 - **Render evidence** — preview branch instrumentation and isolated Playwright executions with explicit assertions (`atelier:coverage`); see [project-graph.md](./project-graph.md).
 - **MCP server** — `scripts/atelier-mcp/` exposes registry navigation plus state, frame, and scene generation tools.
 - **Skills** — `atelier`, `bugfix`, `feature-analyst`, `scene-coverage` under `.github/skills/`.
-- **Agents** — `qa-agent` under `.github/agents/`.
+- **Agents** — `frame-creator`, `scene-creator`, `feature-builder` under `.github/agents/`.
 - **QA lifecycle** — `qa/{pending,verified,archived,suites}/`.
 
 ## Coverage

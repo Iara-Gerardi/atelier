@@ -81,7 +81,7 @@ Atelier has two extra concepts that build on top of frames:
 
 When adding a frame that should react to a variant axis: (1) declare it in `meta.variants`, (2) destructure `({ variants })` in `render`, (3) include the axis value in the React `key` so the frame remounts when it changes (mocks like `setGetProducts` only run on render).
 
-**Scenes are the spec qa cases derive from.** Whenever a scene file is created or modified, **load the `scene-coverage` skill** (`.github/skills/scene-coverage/SKILL.md`) and run it against the changed scene. It translates each node-arrival and each outcome dispatch (per relevant variant assignment) into a case under `qa/pending/`, which the `qa-agent` then runs. The skill is idempotent — running it again after a no-op change emits zero new files. This is the single mechanism for scene → qa generation; `bugfix` and `feature-analyst` both delegate to it rather than writing scene-derived cases by hand.
+**Scenes are the spec qa cases derive from.** Whenever a scene file is created or modified, **load the `scene-coverage` skill** (`.github/skills/scene-coverage/SKILL.md`) and run it against the changed scene. It translates each node-arrival and each outcome dispatch (per relevant variant assignment) into a case under `qa/pending/`. The skill is idempotent — running it again after a no-op change emits zero new files. This is the single mechanism for scene → qa generation; `bugfix` and `feature-analyst` both delegate to it rather than writing scene-derived cases by hand.
 
 ---
 
@@ -98,8 +98,6 @@ After functional changes, run `npm run atelier:scan` and review affected artifac
 ## Bug fixing
 
 When the user reports a bug or asks you to fix broken behavior, **load the `bugfix` skill** (`.github/skills/bugfix/SKILL.md`) before proceeding. The skill instructs you to write a case file to `qa/pending/` immediately after every fix.
-
-For QA test runs, invoke the `qa-agent` (`.github/agents/qa-agent.agent.md`).
 
 ---
 

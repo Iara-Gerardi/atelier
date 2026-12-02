@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { RegistryEntry, SceneEntry, StateKey } from '@/.atelier/registry/types'
-import { registry, scenes } from '@/.atelier/registry'
+import { registry, scenes } from './registry'
 import type { LabExperiment, LabSession, LabValues } from '../ai/tools/lab/schema'
 import {
   defaultVariants,
@@ -16,6 +16,7 @@ import SceneCanvas from './SceneCanvas'
 import SceneGraph from './SceneGraph'
 import LabPanel from './LabPanel'
 import { LabContext } from './LabContext'
+import { LAB_ENABLED } from './flags'
 
 type Mode = 'frame' | 'scene' | 'canvas'
 
@@ -178,13 +179,9 @@ function groupScenesByCategory(entries: SceneEntry[]): Record<string, SceneEntry
   }, {})
 }
 
-function allTags(entries: RegistryEntry[]): string[] {
-  return [...new Set(entries.flatMap((e) => e.tags ?? []))].sort()
-}
-
 function GridIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="1" y="1" width="6" height="6" rx="1" fill="currentColor" />
       <rect x="9" y="1" width="6" height="6" rx="1" fill="currentColor" />
       <rect x="1" y="9" width="6" height="6" rx="1" fill="currentColor" />
@@ -195,15 +192,15 @@ function GridIcon() {
 
 function SingleIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect x="1" y="1" width="14" height="14" rx="2" fill="currentColor" />
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   )
 }
 
 function GraphIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="3" cy="8" r="2" fill="currentColor" />
       <circle cx="13" cy="3" r="2" fill="currentColor" />
       <circle cx="13" cy="13" r="2" fill="currentColor" />
@@ -238,14 +235,18 @@ function sceneRelevantVariants(scene: SceneEntry): VariantKey[] {
 export default function PreviewShell() {
   const [selection, setSelection] = useState<Selection>(() => resolveInitialSelection())
   const [variants, setVariants] = useState<VariantValues>(() => resolveInitialVariants())
-  const [activeCategories, setActiveCategories] = useState<Set<string>>(new Set())
-  const [activeTags, setActiveTags] = useState<Set<string>>(new Set())
-  const [sceneGraphOpen, setSceneGraphOpen] = useState(false)
+  const [sceneGraphOpen, setSceneGraphOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return params.get('overview') === '1'
+  })
+  const [canvasFocus, setCanvasFocus] = useState<{ frameName: string; seq: number } | null>(null)
   const [labOpen, setLabOpen] = useState(() => {
+    if (!LAB_ENABLED) return false
     const params = new URLSearchParams(window.location.search)
     return params.get('lab') === '1' || params.get('personalize') === '1'
   })
   const [labValues, setLabValues] = useState<LabValues>(() => {
+    if (!LAB_ENABLED) return {}
     const params = new URLSearchParams(window.location.search)
     return parseLabValues(params.get('l') ?? params.get('p'))
   })
@@ -268,6 +269,7 @@ export default function PreviewShell() {
         params.set('node', selection.nodeId)
         if (selection.sceneFrame) params.set('frame', selection.sceneFrame)
         if (selection.sceneState) params.set('state', selection.sceneState)
+        if (sceneGraphOpen) params.set('overview', '1')
       }
     } else if (selection.mode === 'canvas') {
       params.set('mode', 'canvas')
@@ -280,43 +282,63 @@ export default function PreviewShell() {
     }
     const serialized = serializeVariants(variants)
     if (serialized) params.set('v', serialized)
-    if (labOpen && selection.mode !== 'canvas') params.set('lab', '1')
-    const labSerialized = serializeLabValues(labValues)
-    if (labSerialized) params.set('l', labSerialized)
+    if (LAB_ENABLED) {
+      if (labOpen && selection.mode !== 'canvas' && !(selection.mode === 'scene' && sceneGraphOpen)) {
+        params.set('lab', '1')
+      }
+      const labSerialized = serializeLabValues(labValues)
+      if (labSerialized) params.set('l', labSerialized)
+    }
     const query = params.toString()
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname)
-  }, [selection, variants, labOpen, labValues])
+  }, [selection, variants, labOpen, labValues, sceneGraphOpen])
 
   const frameGroups = groupByCategory(registry)
   const sceneGroups = groupScenesByCategory(scenes)
-  const tags = allTags(registry)
-
-  const filteredEntries = registry.filter((entry) => {
-    const categoryMatch = activeCategories.size === 0 || activeCategories.has(entry.category)
-    const tagMatch =
-      activeTags.size === 0 || (entry.tags ?? []).some((t: string) => activeTags.has(t))
-    return categoryMatch && tagMatch
-  })
-
-  function toggleCategory(cat: string) {
-    setActiveCategories((prev) => {
-      const next = new Set(prev)
-      next.has(cat) ? next.delete(cat) : next.add(cat)
-      return next
-    })
-  }
-
-  function toggleTag(tag: string) {
-    setActiveTags((prev) => {
-      const next = new Set(prev)
-      next.has(tag) ? next.delete(tag) : next.add(tag)
-      return next
-    })
-  }
 
   function selectFrame(idx: number) {
+    const entry = registry[idx]
+    if (!entry) return
+    const stateKey = Object.keys(entry.states)[0] ?? ''
+
+    if (selection.mode === 'canvas') {
+      setSelection((prev) => ({
+        ...prev,
+        frameIndex: idx,
+        stateKey,
+      }))
+      setCanvasFocus((prev) => ({
+        frameName: entry.name,
+        seq: (prev?.seq ?? 0) + 1,
+      }))
+      return
+    }
+
     setSceneGraphOpen(false)
-    const stateKey = Object.keys(registry[idx].states)[0]
+    setSelection((prev) => ({
+      ...prev,
+      mode: 'frame',
+      frameIndex: idx,
+      stateKey,
+      sceneFrame: undefined,
+      sceneState: undefined,
+    }))
+  }
+
+  function handleCanvasSelectFrame(frameName: string, stateKey: StateKey) {
+    const idx = registry.findIndex((e) => e.name === frameName)
+    if (idx === -1) return
+    setSelection((prev) => ({
+      ...prev,
+      frameIndex: idx,
+      stateKey,
+    }))
+  }
+
+  function handleCanvasOpenFrame(frameName: string, stateKey: StateKey) {
+    const idx = registry.findIndex((e) => e.name === frameName)
+    if (idx === -1) return
+    setSceneGraphOpen(false)
     setSelection((prev) => ({
       ...prev,
       mode: 'frame',
@@ -329,6 +351,7 @@ export default function PreviewShell() {
 
   function selectScene(idx: number) {
     const scene = scenes[idx]
+    setSceneGraphOpen(false)
     setSelection((prev) => ({
       ...prev,
       mode: 'scene',
@@ -409,7 +432,23 @@ export default function PreviewShell() {
     })
   }, [labSession])
 
-  const labEnabled = labOpen && selection.mode !== 'canvas'
+  const isOverviewSurface =
+    selection.mode === 'canvas' || (selection.mode === 'scene' && sceneGraphOpen)
+  const labEnabled = LAB_ENABLED && labOpen && !isOverviewSurface
+
+  useEffect(() => {
+    if (!isOverviewSurface) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      if (selection.mode === 'canvas') {
+        setSelection((prev) => ({ ...prev, mode: 'frame' }))
+      } else if (selection.mode === 'scene' && sceneGraphOpen) {
+        setSceneGraphOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOverviewSurface, selection.mode, sceneGraphOpen])
   const labValue = useMemo(
     () => ({
       enabled: labEnabled,
@@ -448,15 +487,21 @@ export default function PreviewShell() {
   const activeFrame = registry[selection.frameIndex]
   const activeScene = scenes[selection.sceneIndex]
   const availableStates = activeFrame ? Object.keys(activeFrame.states) : []
+  const stateDescriptions = useMemo(() => {
+    if (!activeFrame) return undefined
+    return Object.fromEntries(
+      Object.entries(activeFrame.states).map(([k, s]) => [k, s.description]),
+    )
+  }, [activeFrame])
 
-  let topBarTitle = 'Canvas'
-  if (selection.mode === 'frame' && activeFrame) topBarTitle = activeFrame.name
-  if (selection.mode === 'scene' && activeScene) {
-    const fragments = [activeScene.name, selection.nodeId]
-    if (selection.sceneFrame && selection.sceneFrame !== activeScene.scene.nodes[selection.nodeId]?.frame) {
-      fragments.push(selection.sceneFrame)
-    }
-    topBarTitle = fragments.join(' · ')
+  let topBarTitle = ''
+  let topBarSrTitle = 'Frames canvas'
+  if (selection.mode === 'frame' && activeFrame) {
+    topBarTitle = activeFrame.name
+    topBarSrTitle = ''
+  } else if (selection.mode === 'scene' && activeScene) {
+    topBarTitle = activeScene.name
+    topBarSrTitle = sceneGraphOpen ? ' scene overview' : ''
   }
 
   let relevantVariantKeys: VariantKey[] = []
@@ -470,7 +515,7 @@ export default function PreviewShell() {
     <LabContext.Provider value={labValue}>
     <div className="flex h-screen overflow-hidden font-sans text-sm">
       {/* Sidebar */}
-      <aside className="flex w-60 shrink-0 flex-col overflow-y-auto bg-gray-900 py-4">
+      <aside aria-label="Workbench navigation" className="flex w-60 shrink-0 flex-col overflow-y-auto bg-gray-900 py-4">
         <div className="mb-4 px-4">
           <span className="text-xs font-semibold uppercase tracking-widest text-gray-500">
             Atelier
@@ -496,6 +541,7 @@ export default function PreviewShell() {
                     <button
                       key={entry.name}
                       onClick={() => selectScene(idx)}
+                      aria-current={isActive ? 'true' : undefined}
                       className={`w-full px-4 py-2 text-left text-sm transition-colors ${
                         isActive
                           ? 'bg-gray-800 font-medium text-white'
@@ -518,11 +564,14 @@ export default function PreviewShell() {
             </p>
             {entries.map((entry) => {
               const idx = registry.indexOf(entry)
-              const isActive = idx === selection.frameIndex && selection.mode === 'frame'
+              const isActive =
+                idx === selection.frameIndex &&
+                (selection.mode === 'frame' || selection.mode === 'canvas')
               return (
                 <button
                   key={entry.name}
                   onClick={() => selectFrame(idx)}
+                  aria-current={isActive ? 'true' : undefined}
                   className={`w-full px-4 py-2 text-left text-sm transition-colors ${
                     isActive
                       ? 'bg-gray-800 font-medium text-white'
@@ -541,20 +590,33 @@ export default function PreviewShell() {
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Top bar */}
         <div className="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-3">
-          <span className="font-medium text-gray-800">{topBarTitle}</span>
+          <span className="font-medium text-gray-800">
+            {topBarTitle}
+            {topBarSrTitle && <span className="sr-only">{topBarSrTitle}</span>}
+          </span>
           <div className="flex items-center gap-2">
-            {selection.mode !== 'canvas' && (
+            {LAB_ENABLED && !isOverviewSurface && (
               <button
                 type="button"
                 onClick={() => setLabOpen((open) => !open)}
                 aria-pressed={labOpen}
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                aria-label="Lab mode"
+                title="Lab mode"
+                className={`inline-flex items-center gap-1.5 rounded-md p-1.5 text-xs font-medium transition-colors ${
                   labOpen
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
                 }`}
               >
-                <span>Lab Mode</span>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M6 2h4M6.5 2v3.6L3.4 11.4A1.5 1.5 0 0 0 4.7 13.5h6.6a1.5 1.5 0 0 0 1.3-2.1L9.5 5.6V2"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
                 {(pendingLabChanges > 0 || labExperiments.length > 0) && (
                   <span
                     className={`rounded-full px-1.5 py-0 text-[10px] ${
@@ -568,17 +630,31 @@ export default function PreviewShell() {
             )}
             {selection.mode === 'scene' ? (
               <button
-                onClick={() => setSceneGraphOpen((o) => !o)}
-                title={sceneGraphOpen ? 'Back to scene preview' : 'Show scene paths graph'}
-                className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+                type="button"
+                onClick={() => setSceneGraphOpen((open) => !open)}
+                aria-pressed={sceneGraphOpen}
+                aria-label={sceneGraphOpen ? 'Exit scene overview' : 'Scene overview'}
+                title={sceneGraphOpen ? 'Exit scene overview (Esc)' : 'Scene overview'}
+                className={`rounded-md p-1.5 transition-colors ${
+                  sceneGraphOpen
+                    ? 'bg-gray-900 text-white hover:bg-gray-800'
+                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
+                }`}
               >
                 {sceneGraphOpen ? <SingleIcon /> : <GraphIcon />}
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => setMode(selection.mode === 'canvas' ? 'frame' : 'canvas')}
-                title={selection.mode === 'canvas' ? 'Back to single view' : 'Open canvas view'}
-                className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+                aria-pressed={selection.mode === 'canvas'}
+                aria-label={selection.mode === 'canvas' ? 'Exit frames canvas' : 'Frames canvas'}
+                title={selection.mode === 'canvas' ? 'Exit frames canvas (Esc)' : 'Frames canvas'}
+                className={`rounded-md p-1.5 transition-colors ${
+                  selection.mode === 'canvas'
+                    ? 'bg-gray-900 text-white hover:bg-gray-800'
+                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
+                }`}
               >
                 {selection.mode === 'canvas' ? <SingleIcon /> : <GridIcon />}
               </button>
@@ -589,8 +665,8 @@ export default function PreviewShell() {
         <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
 
-        {/* Variant bar — only when at least one axis applies to the active frame/scene */}
-        {selection.mode !== 'canvas' && relevantVariantKeys.length > 0 && (
+        {/* Variant bar — only when at least one axis applies to the active live frame/scene */}
+        {!isOverviewSurface && relevantVariantKeys.length > 0 && (
           <VariantBar
             keys={relevantVariantKeys}
             values={variants}
@@ -603,6 +679,7 @@ export default function PreviewShell() {
             <StateBar
               states={availableStates}
               activeState={selection.stateKey}
+              descriptions={stateDescriptions}
               onChange={setActiveState}
             />
             <ComponentCanvas
@@ -636,48 +713,14 @@ export default function PreviewShell() {
         )}
 
         {selection.mode === 'canvas' && (
-          <>
-            {/* Filter bar */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-white px-6 py-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                Category
-              </span>
-              {Object.keys(frameGroups).map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => toggleCategory(cat)}
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                    activeCategories.has(cat)
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-              {tags.length > 0 && (
-                <>
-                  <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-                    Tag
-                  </span>
-                  {tags.map((tag) => (
-                    <button
-                      key={tag}
-                      onClick={() => toggleTag(tag)}
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                        activeTags.has(tag)
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </>
-              )}
-            </div>
-            <CanvasGrid entries={filteredEntries} />
-          </>
+          <CanvasGrid
+            entries={registry}
+            variants={variants}
+            selectedFrameName={activeFrame?.name}
+            focusRequest={canvasFocus}
+            onSelectFrame={handleCanvasSelectFrame}
+            onOpenFrame={handleCanvasOpenFrame}
+          />
         )}
         </div>
         {labEnabled && (

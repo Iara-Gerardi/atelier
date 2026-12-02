@@ -1,20 +1,19 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadConfigFromFile, loadEnv, normalizePath, searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/postcss'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
 import type { RegistryEntry } from './.atelier/registry/types'
 import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
-import userConfig from './atelier.config'
 import { labPlugin } from './ai/tools/lab/plugin'
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
 
-const root = __dirname
-const atelier = resolveConfig(userConfig, root)
-
-const SHIMS_DIR = path.resolve(root, '.atelier/shims')
+const WORKBENCH_DIR = path.join(__dirname, '.atelier')
+const SHIMS_DIR = path.join(WORKBENCH_DIR, 'shims')
+const PREVIEW_URL = '/.atelier/index.html'
+const PREVIEW_FILE = path.join(WORKBENCH_DIR, 'index.html')
 const STYLES_ALIAS = 'atelier:styles'
-const TSCONFIG_PATH = path.resolve(root, '.atelier/tsconfig.json')
 
 /**
  * Aliases for the built-in Next.js module shims. Only registered when
@@ -36,11 +35,17 @@ function shimAliases() {
  * `process.env.NEXT_PUBLIC_*` (e.g. a zod-validated `env.ts`) don't crash
  * under Vite, which normally only populates `import.meta.env`.
  */
-function envDefine(mode: string): Record<string, string> {
+function envDefine(
+  mode: string,
+  root: string,
+  prefixes: string[],
+  lab: boolean,
+): Record<string, string> {
   const define: Record<string, string> = {
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
+    'process.env.ATELIER_LAB': JSON.stringify(lab ? '1' : '0'),
   }
-  for (const prefix of atelier.envPrefixes) {
+  for (const prefix of prefixes) {
     const env = loadEnv(mode, root, prefix)
     for (const [key, value] of Object.entries(env)) {
       define[`process.env.${key}`] = JSON.stringify(value)
@@ -53,12 +58,12 @@ function envDefine(mode: string): Record<string, string> {
  * Keep `.atelier/tsconfig.json` `paths` in sync with the mirrored mocks on
  * every preview start, so `tsc` resolves imports exactly like the preview.
  */
-function tsconfigSyncPlugin(): Plugin {
+function tsconfigSyncPlugin(atelier: ReturnType<typeof resolveConfig>): Plugin {
   return {
     name: 'atelier-tsconfig-sync',
     configResolved() {
       try {
-        writeTsconfigPaths(atelier, TSCONFIG_PATH)
+        writeTsconfigPaths(atelier, path.join(atelier.root, '.atelier/tsconfig.json'))
       } catch (err) {
         console.warn('[atelier] could not sync tsconfig paths:', err)
       }
@@ -66,13 +71,33 @@ function tsconfigSyncPlugin(): Plugin {
   }
 }
 
-function registryApiPlugin(): Plugin {
+function workbenchPlugin(installed: boolean, globalCss: string | null): Plugin {
   return {
-    name: 'atelier-registry-api',
+    name: 'atelier-workbench',
+    resolveId(id) {
+      if (id === STYLES_ALIAS && !globalCss) return '\0' + STYLES_ALIAS
+    },
+    load(id) {
+      if (id === '\0' + STYLES_ALIAS) return 'export {}'
+    },
     configureServer(server) {
+      if (installed) {
+        const html = readFileSync(PREVIEW_FILE, 'utf8')
+        server.middlewares.use(async (req, res, next) => {
+          const url = req.url ?? ''
+          if (url.split('?')[0] !== PREVIEW_URL) return next()
+          try {
+            const page = await server.transformIndexHtml(PREVIEW_URL, html, url)
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end(page)
+          } catch (error) {
+            next(error)
+          }
+        })
+      }
       server.middlewares.use('/api/registry', async (_req, res) => {
         try {
-          const mod = await server.ssrLoadModule('/.atelier/registry/index.ts')
+          const mod = await server.ssrLoadModule('/@fs/' + normalizePath(path.join(WORKBENCH_DIR, 'registry/index.ts')))
           const entries: RegistryEntry[] = mod.registry
           const payload = entries.map((entry) => ({
             name: entry.name,
@@ -96,32 +121,46 @@ function registryApiPlugin(): Plugin {
   }
 }
 
-export default defineConfig(({ mode }) => ({
-  plugins: [labPlugin(root), renderCoveragePlugin(root), react(), tsconfigSyncPlugin(), registryApiPlugin()],
-  css: {
-    postcss: {
-      plugins: [tailwindcss],
-    },
-  },
-  define: envDefine(mode),
-  resolve: {
-    alias: [
-      // Global stylesheet, imported by main.tsx as `atelier:styles`.
-      ...(atelier.globalCss ? [{ find: STYLES_ALIAS, replacement: atelier.globalCss }] : []),
-      // Built-in Next.js shims (before the mirrored mocks / prefix aliases).
-      ...(atelier.nextShims ? shimAliases() : []),
-      // Mirrored mocks (regex, first-match wins) then alias prefixes.
-      ...buildAliases(atelier),
+export default defineConfig(async (env) => {
+  const root = process.cwd()
+  const installed = path.join(root, '.atelier') !== WORKBENCH_DIR
+  const configPath = path.join(root, 'atelier.config.ts')
+  const userConfig = existsSync(configPath) ? (await loadConfigFromFile(env, configPath, root))?.config : undefined
+  const atelier = resolveConfig(userConfig, root)
+
+  return {
+    root,
+    plugins: [
+      ...(atelier.lab ? [labPlugin(root)] : []),
+      renderCoveragePlugin(root), react(),
+      tsconfigSyncPlugin(atelier), workbenchPlugin(installed, atelier.globalCss),
     ],
-  },
-  root: '.',
-  build: {
-    rollupOptions: {
-      input: path.resolve(root, '.atelier/index.html'),
+    css: {
+      postcss: {
+        plugins: [tailwindcss],
+      },
     },
-  },
-  server: {
-    port: atelier.port,
-    open: '/.atelier/index.html',
-  },
-}))
+    define: envDefine(env.mode, root, atelier.envPrefixes, atelier.lab),
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: [
+        { find: '/.atelier/main.tsx', replacement: path.join(WORKBENCH_DIR, 'main.tsx') },
+        { find: 'atelier:mocks', replacement: atelier.mocksDir },
+        { find: 'atelier:scenes', replacement: path.join(root, '.atelier/scenes') },
+        ...(atelier.globalCss ? [{ find: STYLES_ALIAS, replacement: atelier.globalCss }] : []),
+        ...(atelier.nextShims ? shimAliases() : []),
+        ...buildAliases(atelier),
+      ],
+    },
+    build: {
+      rollupOptions: {
+        input: PREVIEW_FILE,
+      },
+    },
+    server: {
+      port: atelier.port,
+      open: PREVIEW_URL,
+      fs: { allow: [searchForWorkspaceRoot(root), WORKBENCH_DIR] },
+    },
+  }
+})

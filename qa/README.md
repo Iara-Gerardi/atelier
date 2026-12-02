@@ -22,7 +22,7 @@ qa/
 ```
 [bug mentioned] → agent fixes → writes to pending/
                                         ↓
-                              qa-agent runs suite / targeted check
+                              run suite / targeted check
                                         ↓
                          all checks pass → flagged "ready_for_promotion"
                                         ↓
@@ -64,13 +64,13 @@ badge-overflow-truncation.md
 1. **Always write to `qa/pending/` immediately after applying a fix** — not after verifying, not conditionally.
 2. Never delete files — move to `archived/` instead.
 3. Mark ambiguous checks as `needs_human`, never guess a pass.
-4. The qa-agent does **not** promote cases unilaterally — it sets `status: ready_for_promotion` and stops.
+4. Agents do **not** promote cases unilaterally — set `status: ready_for_promotion` and stop.
 
 ---
 
 ## Suites
 
-Suite definitions live in `qa/suites/`. Each suite is a Markdown file that declares which cases to run and what the qa-agent should look for.
+Suite definitions live in `qa/suites/`. Each suite is a Markdown file that declares which cases to run and what to look for.
 
 Available suites:
 
