@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { RegistryEntry, SceneEntry, StateKey } from '@/.atelier/registry/types'
 import { registry, scenes } from './registry'
-import type { LabExperiment, LabSession, LabValues } from '../ai/tools/lab/schema'
 import {
   defaultVariants,
   variantAxes,
+  type PartialVariants,
   type VariantKey,
   type VariantValues,
 } from './variants'
@@ -12,11 +12,10 @@ import StateBar from './StateBar'
 import ComponentCanvas from './ComponentCanvas'
 import CanvasGrid from './CanvasGrid'
 import VariantBar from './VariantBar'
+import { sceneVariantKeys } from './sceneVariants'
+import ScanStatus from './ScanStatus'
 import SceneCanvas from './SceneCanvas'
 import SceneGraph from './SceneGraph'
-import LabPanel from './LabPanel'
-import { LabContext } from './LabContext'
-import { LAB_ENABLED } from './flags'
 
 type Mode = 'frame' | 'scene' | 'canvas'
 
@@ -100,10 +99,10 @@ function resolveInitialSelection(): Selection {
       stateKey: registry.length > 0 ? Object.keys(registry[0].states)[0] : '',
     }
   }
-  const story = params.get('story')
+  const frameName = params.get('frame')
   let frameIndex = 0
-  if (story) {
-    const idx = registry.findIndex((e) => e.name === story)
+  if (frameName) {
+    const idx = registry.findIndex((e) => e.name === frameName)
     if (idx !== -1) frameIndex = idx
   }
   const state = params.get('state')
@@ -121,48 +120,6 @@ function resolveInitialSelection(): Selection {
 function resolveInitialVariants(): VariantValues {
   const params = new URLSearchParams(window.location.search)
   return { ...defaultVariants, ...parseVariantsParam(params.get('v')) }
-}
-
-function decodeLabPiece(value: string): string {
-  if (!value.includes('%')) return value
-  try {
-    return decodeURIComponent(value)
-  } catch {
-    return value
-  }
-}
-
-function parseLabValues(raw: string | null): LabValues {
-  if (!raw) return {}
-  const out: LabValues = {}
-  for (const piece of raw.split(',')) {
-    const index = piece.indexOf('~')
-    if (index === -1) continue
-    const id = decodeLabPiece(piece.slice(0, index))
-    const value = decodeLabPiece(piece.slice(index + 1))
-    if (!id) continue
-    if (value === 'true') out[id] = true
-    else if (value === 'false') out[id] = false
-    else out[id] = /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : value
-  }
-  return out
-}
-
-function serializeLabValues(values: LabValues): string {
-  return Object.entries(values)
-    .map(([id, value]) => `${encodeURIComponent(id)}~${encodeURIComponent(String(value))}`)
-    .join(',')
-}
-
-function labSessionKey(session: LabSession | null): string {
-  if (!session) return ''
-  return [
-    session.frame,
-    session.state,
-    session.sourceFingerprint,
-    session.interpreter,
-    session.controls.map((control) => `${control.id}:${control.instances}`).join('|'),
-  ].join('::')
 }
 
 function groupByCategory(entries: RegistryEntry[]): Record<string, RegistryEntry[]> {
@@ -210,26 +167,11 @@ function GraphIcon() {
   )
 }
 
-/**
- * Variants the scene cares about = union of `meta.variants` across every
- * frame referenced by any node (entry or outcome target). Frames that don't
- * opt in contribute nothing.
- */
+/** Variants the scene depends on: frame opt-ins, gate reads and outcome `set` flips. */
 function sceneRelevantVariants(scene: SceneEntry): VariantKey[] {
-  const out = new Set<VariantKey>()
-  for (const node of Object.values(scene.scene.nodes)) {
-    const frames = new Set<string>([node.frame])
-    for (const outcome of node.outcomes ?? []) {
-      frames.add(outcome.frame)
-    }
-    for (const frameName of frames) {
-      const entry = registry.find((e) => e.name === frameName)
-      for (const key of entry?.variants ?? []) {
-        out.add(key as VariantKey)
-      }
-    }
-  }
-  return [...out]
+  return sceneVariantKeys(scene.scene, (name) =>
+    registry.find((e) => e.name === name)?.variants as readonly VariantKey[] | undefined,
+  )
 }
 
 export default function PreviewShell() {
@@ -240,26 +182,6 @@ export default function PreviewShell() {
     return params.get('overview') === '1'
   })
   const [canvasFocus, setCanvasFocus] = useState<{ frameName: string; seq: number } | null>(null)
-  const [labOpen, setLabOpen] = useState(() => {
-    if (!LAB_ENABLED) return false
-    const params = new URLSearchParams(window.location.search)
-    return params.get('lab') === '1' || params.get('personalize') === '1'
-  })
-  const [labValues, setLabValues] = useState<LabValues>(() => {
-    if (!LAB_ENABLED) return {}
-    const params = new URLSearchParams(window.location.search)
-    return parseLabValues(params.get('l') ?? params.get('p'))
-  })
-  const [labSession, setLabSession] = useState<LabSession | null>(null)
-  const [labExperiments, setLabExperiments] = useState<LabExperiment[]>([])
-  const [compareOriginal, setCompareOriginal] = useState(false)
-  const [hoveredControlId, setHoveredControlId] = useState<string | null>(null)
-  const [selectedControlId, setSelectedControlId] = useState<string | null>(null)
-  const [labRefreshToken, setLabRefreshToken] = useState(0)
-  const setSession = useCallback((next: LabSession | null) => {
-    setLabSession((prev) => (labSessionKey(prev) === labSessionKey(next) ? prev : next))
-  }, [])
-
   useEffect(() => {
     const params = new URLSearchParams()
     if (selection.mode === 'scene') {
@@ -276,22 +198,15 @@ export default function PreviewShell() {
     } else {
       const frame = registry[selection.frameIndex]
       if (frame) {
-        params.set('story', frame.name)
+        params.set('frame', frame.name)
         params.set('state', selection.stateKey)
       }
     }
     const serialized = serializeVariants(variants)
     if (serialized) params.set('v', serialized)
-    if (LAB_ENABLED) {
-      if (labOpen && selection.mode !== 'canvas' && !(selection.mode === 'scene' && sceneGraphOpen)) {
-        params.set('lab', '1')
-      }
-      const labSerialized = serializeLabValues(labValues)
-      if (labSerialized) params.set('l', labSerialized)
-    }
     const query = params.toString()
     window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname)
-  }, [selection, variants, labOpen, labValues, sceneGraphOpen])
+  }, [selection, variants, sceneGraphOpen])
 
   const frameGroups = groupByCategory(registry)
   const sceneGroups = groupScenesByCategory(scenes)
@@ -325,9 +240,10 @@ export default function PreviewShell() {
     }))
   }
 
-  function handleCanvasSelectFrame(frameName: string, stateKey: StateKey) {
+  function handleCanvasSelectFrame(frameName: string, stateKey: StateKey, cellVariants: PartialVariants = {}) {
     const idx = registry.findIndex((e) => e.name === frameName)
     if (idx === -1) return
+    setVariants((prev) => ({ ...prev, ...cellVariants }))
     setSelection((prev) => ({
       ...prev,
       frameIndex: idx,
@@ -335,10 +251,12 @@ export default function PreviewShell() {
     }))
   }
 
-  function handleCanvasOpenFrame(frameName: string, stateKey: StateKey) {
+  function handleCanvasOpenFrame(frameName: string, stateKey: StateKey, cellVariants: PartialVariants = {}) {
     const idx = registry.findIndex((e) => e.name === frameName)
     if (idx === -1) return
     setSceneGraphOpen(false)
+    // Open the frame with the variant values of the row that was double-clicked.
+    setVariants((prev) => ({ ...prev, ...cellVariants }))
     setSelection((prev) => ({
       ...prev,
       mode: 'frame',
@@ -418,23 +336,8 @@ export default function PreviewShell() {
     }))
   }
 
-  useEffect(() => {
-    if (!labSession) return
-    const ids = new Set(labSession.controls.map((control) => control.id))
-    setLabValues((prev) => {
-      const next: LabValues = {}
-      let changed = false
-      for (const [id, value] of Object.entries(prev)) {
-        if (ids.has(id)) next[id] = value
-        else changed = true
-      }
-      return changed ? next : prev
-    })
-  }, [labSession])
-
   const isOverviewSurface =
     selection.mode === 'canvas' || (selection.mode === 'scene' && sceneGraphOpen)
-  const labEnabled = LAB_ENABLED && labOpen && !isOverviewSurface
 
   useEffect(() => {
     if (!isOverviewSurface) return
@@ -449,41 +352,6 @@ export default function PreviewShell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [isOverviewSurface, selection.mode, sceneGraphOpen])
-  const labValue = useMemo(
-    () => ({
-      enabled: labEnabled,
-      values: labValues,
-      compareOriginal,
-      hotControlId: hoveredControlId ?? selectedControlId,
-      session: labSession,
-      experiments: labExperiments,
-      setHoveredControlId,
-      setSelectedControlId,
-      setSession,
-      setExperiments: setLabExperiments,
-      refreshToken: labRefreshToken,
-    }),
-    [
-      labEnabled,
-      labValues,
-      compareOriginal,
-      hoveredControlId,
-      selectedControlId,
-      labSession,
-      labExperiments,
-      setSession,
-      labRefreshToken,
-    ],
-  )
-
-  const pendingLabChanges = useMemo(() => {
-    if (!labSession) return 0
-    return labSession.controls.filter((control) => {
-      const val = labValues[control.id]
-      return val !== undefined && val !== control.default
-    }).length
-  }, [labSession, labValues])
-
   const activeFrame = registry[selection.frameIndex]
   const activeScene = scenes[selection.sceneIndex]
   const availableStates = activeFrame ? Object.keys(activeFrame.states) : []
@@ -512,10 +380,11 @@ export default function PreviewShell() {
   }
 
   return (
-    <LabContext.Provider value={labValue}>
-    <div className="flex h-screen overflow-hidden font-sans text-sm">
+    <>
+    <ScanStatus />
+    <div className="atelier-ui flex h-screen overflow-hidden font-sans text-sm">
       {/* Sidebar */}
-      <aside aria-label="Workbench navigation" className="flex w-60 shrink-0 flex-col overflow-y-auto bg-gray-900 py-4">
+      <aside aria-label="Workbench navigation" className="flex w-60 shrink-0 flex-col overflow-y-auto bg-gray-900 pt-4 pb-14">
         <div className="mb-4 px-4">
           <span className="text-xs font-semibold uppercase tracking-widest text-gray-500">
             Atelier
@@ -595,39 +464,6 @@ export default function PreviewShell() {
             {topBarSrTitle && <span className="sr-only">{topBarSrTitle}</span>}
           </span>
           <div className="flex items-center gap-2">
-            {LAB_ENABLED && !isOverviewSurface && (
-              <button
-                type="button"
-                onClick={() => setLabOpen((open) => !open)}
-                aria-pressed={labOpen}
-                aria-label="Lab mode"
-                title="Lab mode"
-                className={`inline-flex items-center gap-1.5 rounded-md p-1.5 text-xs font-medium transition-colors ${
-                  labOpen
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
-                }`}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M6 2h4M6.5 2v3.6L3.4 11.4A1.5 1.5 0 0 0 4.7 13.5h6.6a1.5 1.5 0 0 0 1.3-2.1L9.5 5.6V2"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-                {(pendingLabChanges > 0 || labExperiments.length > 0) && (
-                  <span
-                    className={`rounded-full px-1.5 py-0 text-[10px] ${
-                      labOpen ? 'bg-indigo-500 text-white' : 'bg-indigo-100 text-indigo-700'
-                    }`}
-                  >
-                    {pendingLabChanges > 0 ? pendingLabChanges : labExperiments.length}
-                  </span>
-                )}
-              </button>
-            )}
             {selection.mode === 'scene' ? (
               <button
                 type="button"
@@ -717,36 +553,16 @@ export default function PreviewShell() {
             entries={registry}
             variants={variants}
             selectedFrameName={activeFrame?.name}
+            selectedStateKey={selection.stateKey}
             focusRequest={canvasFocus}
             onSelectFrame={handleCanvasSelectFrame}
             onOpenFrame={handleCanvasOpenFrame}
           />
         )}
         </div>
-        {labEnabled && (
-          <LabPanel
-            session={labSession}
-            loading={!labSession}
-            values={labValues}
-            experiments={labExperiments}
-            compareOriginal={compareOriginal}
-            selectedControlId={selectedControlId}
-            onChange={(id, value) => setLabValues((prev) => ({ ...prev, [id]: value }))}
-            onApplyValues={(nextValues) => setLabValues(nextValues)}
-            onToggleCompare={() => setCompareOriginal((flag) => !flag)}
-            onHover={setHoveredControlId}
-            onSelect={setSelectedControlId}
-            onRefresh={() => setLabRefreshToken((n) => n + 1)}
-            onDismantled={() => {
-              setLabValues({})
-              setCompareOriginal(false)
-              setLabRefreshToken((n) => n + 1)
-            }}
-          />
-        )}
         </div>
       </div>
     </div>
-    </LabContext.Provider>
+    </>
   )
 }

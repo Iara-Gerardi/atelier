@@ -13,8 +13,8 @@ export const meta: SceneMeta = {
  *   - outcomes (frame transitions only): the form's submit button (the mocked
  *     @/components/ui/Button) becomes a split dropdown labelled
  *     "Go to success" / "Go to error". Both transition to the
- *     AddStudentStatus frame at the chosen state.
- *   - StateBar vs. dropdown: AddStudentStatus has a third `pending_review`
+ *     StatusCard frame at the chosen state.
+ *   - StateBar vs. dropdown: StatusCard has a third `pending`
  *     state that is NOT a declared outcome of `form` — it never shows in the
  *     dropdown, but you can still preview it via the StateBar after landing
  *     on the status frame.
@@ -31,12 +31,10 @@ const scene: SceneDef = {
       gate: ({ variants }) =>
         variants.auth === 'professor' || variants.auth === 'admin',
       fallback: 'notFound',
-      gateTrigger:
-        'Navigate as a role without professor or admin access (e.g. auth=guest or auth=student)',
       outcomes: [
         {
           id: 'success',
-          frame: 'AddStudentStatus',
+          frame: 'StatusCard',
           state: 'success',
           trigger: 'Click the Submit button',
           description:
@@ -45,7 +43,7 @@ const scene: SceneDef = {
         },
         {
           id: 'error',
-          frame: 'AddStudentStatus',
+          frame: 'StatusCard',
           state: 'error',
           trigger: 'Click the Submit button',
           description:

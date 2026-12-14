@@ -476,6 +476,7 @@ export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGra
               >
                 {snap ? (
                   <div
+                    data-atelier-preview
                     className="pointer-events-none"
                     dangerouslySetInnerHTML={{ __html: snap.html }}
                   />

@@ -137,10 +137,9 @@ function parseFrameFile(source: string): FrameCatalogEntry | null {
   return { name, states, variants }
 }
 
-/** Build the frame catalog by statically parsing every `.atelier/mocks/*.frame.tsx`. */
+/** Build the frame catalog by statically parsing every `.atelier/frames/*.frame.tsx`. */
 export async function buildFrameCatalog(rootDir: string): Promise<FrameCatalogEntry[]> {
-  const mocksDir = path.resolve(rootDir, '.atelier', 'mocks')
-  const files = await walkFrameFiles(mocksDir)
+  const files = await walkFrameFiles(path.resolve(rootDir, '.atelier', 'frames'))
   const catalog: FrameCatalogEntry[] = []
   for (const file of files) {
     const source = await readFile(file, 'utf8')

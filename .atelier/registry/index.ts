@@ -1,6 +1,6 @@
 import type {
   ComponentState,
-  MockMeta,
+  FrameMeta,
   RegistryEntry,
   SceneDef,
   SceneEntry,
@@ -10,7 +10,7 @@ import type {
 
 type FrameModule = {
   default: Record<StateKey, ComponentState>
-  meta: MockMeta
+  meta: FrameMeta
 }
 
 type SceneModule = {
@@ -18,7 +18,7 @@ type SceneModule = {
   meta: SceneMeta
 }
 
-const frameMods = import.meta.glob<FrameModule>('atelier:mocks/**/*.frame.tsx', { eager: true })
+const frameMods = import.meta.glob<FrameModule>('atelier:frames/**/*.frame.tsx', { eager: true })
 const sceneMods = import.meta.glob<SceneModule>('atelier:scenes/**/*.scene.tsx', { eager: true })
 
 export const registry: RegistryEntry[] = Object.values(frameMods).map((mod) => ({

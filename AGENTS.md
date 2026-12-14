@@ -2,9 +2,9 @@
 
 ## What Atelier is
 
-Atelier is a component preview workbench. Every component in `components/` must have a corresponding frame file (`*.frame.tsx`) in `.atelier/mocks/`. The registry is assembled automatically — no manual registration is needed.
+Atelier is a component preview workbench. Every component in `components/` must have a corresponding frame file (`*.frame.tsx`) in `.atelier/frames/`. The registry is assembled automatically — no manual registration is needed.
 
-**For detailed patterns, load the `atelier` skill** (`.github/skills/atelier/SKILL.md`).
+**For detailed patterns, load the `atelier` skill** (`.agents/skills/atelier/SKILL.md`).
 
 > **Skip workflows:** If the user's message includes `--no-workflow`, skip all automatic skill loading and documentation steps for that request.
 
@@ -28,14 +28,14 @@ export interface ComponentState<TKeys extends VariantKey = never> {
   description?: string
 }
 
-export interface MockMeta<TKeys extends VariantKey = never> {
+export interface FrameMeta<TKeys extends VariantKey = never> {
   name: string
   category: string
   tags?: string[]
   variants?: readonly TKeys[]
 }
 
-export interface RegistryEntry extends MockMeta {
+export interface RegistryEntry extends FrameMeta {
   states: Record<StateKey, ComponentState>
 }
 
@@ -43,8 +43,8 @@ export interface Outcome {
   id: string
   frame: string           // required AND must differ from the node's frame
   state: StateKey         // initial state on the target frame
-  trigger: string         // required — user action that fires this outcome; used by agents to generate test steps
-  description: string     // required — surfaces as dropdown subtitle + qa text
+  trigger: string | 'auto' // required — user action that fires this outcome; 'auto' = dispatched by the frame itself, hidden from the dropdown
+  description: string     // required — surfaces as dropdown subtitle
   default?: boolean       // primary face of the split-button (one per node)
   set?: PartialVariants   // variant flips applied on dispatch
 }
@@ -55,7 +55,6 @@ export interface SceneNode {
   outcomes?: Outcome[]
   gate?: (ctx: RenderContext) => boolean   // evaluated on every render
   fallback?: string                        // node id; required when gate is set
-  gateTrigger?: string                     // required by convention when gate is set — describes the variant condition that causes the gate to fail; used by agents as the setup step for redirect qa cases
 }
 
 export interface SceneDef { initial: string; nodes: Record<string, SceneNode> }
@@ -67,7 +66,7 @@ export interface SceneDef { initial: string; nodes: Record<string, SceneNode> }
 
 Atelier has two extra concepts that build on top of frames:
 
-- **Variants** — a central, typed registry of **cross-cutting global axes** (e.g. `auth: 'guest' | 'student' | 'professor' | 'admin'`) declared once in `.atelier/variants.ts`. Each axis carries a label + description, and each value carries label + description metadata so agents and the variant-bar tooltip can pick values intelligently. Page-local state (cart contents, form status, modal open, pagination, …) is **not** a variant — it belongs as a frame `state`. Frames opt into the axes they care about via `meta.variants: ['auth'] as const`, and their `render({ variants })` receives the typed values. The variant bar is scoped: it only shows axes the current frame (or any frame reachable in the current scene) opts into.
+- **Variants** — a central, typed registry of **cross-cutting global axes** (e.g. `auth: 'guest' | 'student' | 'professor' | 'admin'`) declared once in `.atelier/variants.ts`. Each axis carries a label + description, and each value carries label + description metadata so agents and the variant-bar tooltip can pick values intelligently. Page-local state (cart contents, form status, modal open, pagination, …) is **not** a variant — it belongs as a frame `state`. Frames opt into the axes they care about via `meta.variants: ['auth'] as const`, and their `render({ variants })` receives the typed values. The variant bar is scoped: in frame mode it shows the axes the frame opts into; in scene mode it also shows axes read by node gates or flipped by outcome `set`. Use the state-vs-variant test in `docs/conventions.md` before adding an axis.
 
 - **Scenes** — flows that live in `.atelier/scenes/*.scene.tsx`. A scene declares `initial` + `nodes`, where each node points at an existing `(frame, state)` and may declare `outcomes` (declarative "what could the user do here?") and `gate` + `fallback` (access control). Scenes are auto-discovered — do not register them manually.
 
@@ -81,46 +80,38 @@ Atelier has two extra concepts that build on top of frames:
 
 When adding a frame that should react to a variant axis: (1) declare it in `meta.variants`, (2) destructure `({ variants })` in `render`, (3) include the axis value in the React `key` so the frame remounts when it changes (mocks like `setGetProducts` only run on render).
 
-**Scenes are the spec qa cases derive from.** Whenever a scene file is created or modified, **load the `scene-coverage` skill** (`.github/skills/scene-coverage/SKILL.md`) and run it against the changed scene. It translates each node-arrival and each outcome dispatch (per relevant variant assignment) into a case under `qa/pending/`. The skill is idempotent — running it again after a no-op change emits zero new files. This is the single mechanism for scene → qa generation; `bugfix` and `feature-analyst` both delegate to it rather than writing scene-derived cases by hand.
-
 ---
 
 ## Feature documentation
 
-When a new feature is built or an existing feature's goal, entry points, or user flow changes, **load the `feature-analyst` skill** (`.github/skills/feature-analyst/SKILL.md`) before writing its contract. Maintain one `features/<slug>/index.md` with `slug`, `name`, `goal`, and `entries`; optional `exclude` and `scenes` express boundaries and authored flows. Frames and dependencies are derived from the directed graph, not listed manually. A frame can be used by several features.
+When a new feature is built or an existing feature's goal, entry points, or user flow changes, **load the `feature-analyst` skill** (`.agents/skills/feature-analyst/SKILL.md`) before writing its contract. Maintain one `features/<slug>/index.md` with `slug`, `name`, `goal`, and `entries`; optional `exclude` and `scenes` express boundaries and authored flows. Frames and dependencies are derived from the directed graph, not listed manually. A frame can be used by several features.
 
-After functional changes, run `npm run atelier:scan` and review affected artifacts and coverage findings. Use `npm run atelier:scan -- --check` for a read-only drift/error check, or `npm run atelier:watch` for local updates. Initial AI catalog discovery (`npm run atelier:catalog`) runs once for an uninitialized app; subsequent changes update the existing catalog incrementally. Unclassified entries require a documented decision, not an arbitrary feature label. New or behaviorally changed scenes still invoke `scene-coverage`.
+While `npm run preview` runs, the dev server rescans on every relevant change and shows errors/warnings in the workbench (bottom-left) and terminal. Without the preview, run `npm run atelier:scan` after functional changes and review affected artifacts and findings. `npm run atelier:scan -- --ci` is the read-only, baseline-free check CI runs. Initial AI catalog discovery (`npm run atelier:catalog`) runs once for an uninitialized app; subsequent changes update the existing catalog incrementally. Unclassified entries require a documented decision, not an arbitrary feature label.
 
 **Do not load this skill for:** bugfixes that do not alter user-facing behavior, style or refactor changes, or adding Atelier frame states for behavior that already existed.
 
 ---
 
-## Bug fixing
-
-When the user reports a bug or asks you to fix broken behavior, **load the `bugfix` skill** (`.github/skills/bugfix/SKILL.md`) before proceeding. The skill instructs you to write a case file to `qa/pending/` immediately after every fix.
-
----
-
 ## Creator agents & AI provider
 
-Three agents automate the four pillars for a newly prompted feature. They are thin instructions over the MCP server's tools (`generate_frame`, `generate_scene`, `list_stories`, …), so they behave identically on any host assistant:
+Three agents automate frames, scenes and feature contracts for a newly prompted feature. They are thin instructions over the MCP server's tools (`generate_frame`, `generate_scene`, `list_frames`, …), so they behave identically on any host assistant:
 
 | Agent | Use when | Produces |
 |-------|----------|----------|
-| `frame-creator` (`.github/agents/frame-creator.agent.md`) | one component needs a frame | `.atelier/mocks/<Component>.frame.tsx` |
-| `scene-creator` (`.github/agents/scene-creator.agent.md`) | existing frames need wiring into a multi-screen flow | `.atelier/scenes/<Name>.scene.tsx` + scene-coverage qa cases |
-| `feature-builder` (`.github/agents/feature-builder.agent.md`) | a whole feature was added/changed | frames → scene → feature docs → qa, by delegation |
+| `frame-creator` (`.github/agents/frame-creator.agent.md`) | one component needs a frame | `.atelier/frames/<Component>.frame.tsx` |
+| `scene-creator` (`.github/agents/scene-creator.agent.md`) | existing frames need wiring into a multi-screen flow | `.atelier/scenes/<Name>.scene.tsx` |
+| `feature-builder` (`.github/agents/feature-builder.agent.md`) | a whole feature was added/changed | frames → scene → feature contract, by delegation |
 
 **AI provider is configurable and not assumed.** Run `npm run atelier:setup` once to pick a provider/model/key (written to `.atelier/ai.config.json`); the Vercel AI Gateway is the universal default. `npm run gen-frame` and `npm run gen-scene` honor it, and both fall back to a deterministic template if the key is missing or the model is inaccessible. Never hardcode a provider or model in agent files.
 
-**Host portability.** The canonical agent files live in `.github/agents/` for Copilot. The same content is portable to Claude Code (`.claude/agents/`) and Cursor (`.cursor/`); see `docs/portability.md` for the per-tool folder mapping and the MCP wiring that makes every host behave the same.
+**Host portability.** The agent files in `.github/agents/` use Copilot's format. Every other host follows the same workflows through this file, the skills in `.agents/skills/` and the MCP server; see `docs/portability.md`.
 
 ---
 
 ## Checklist for any new component
 
 - [ ] Component created in `components/` — follow folder/nesting rules in the skill's `app-architecture.md`
-- [ ] Frame file created at `.atelier/mocks/<ComponentName>.frame.tsx` with `meta` export + default states
+- [ ] Frame file created at `.atelier/frames/<ComponentName>.frame.tsx` with `meta` export + default states
 - [ ] If component uses a server action: mock created in `.atelier/mocks/actions/` with `meta.states` const array, `MockState` type derived from it, fixture data inside the mock file, and setter that takes `MockState` as its only arg
 - [ ] If component uses a hook: same mock pattern in `.atelier/mocks/hooks/` + path added to `.atelier/tsconfig.json`
 - [ ] Mock only covers actions/hooks used by components that have frames — not every export in the codebase
@@ -130,5 +121,4 @@ Three agents automate the four pillars for a newly prompted feature. They are th
 - [ ] Primary actions and form submits use `@/components/ui/Button` (not inline `<button>`) so they participate in the scene's outcome dropdown automatically
 - [ ] If the component participates in a multi-screen user flow, a scene under `.atelier/scenes/` references its frame and the relevant feature contract lists it in `scenes`
 - [ ] If a scene node should be inaccessible under certain variant values, it declares a `gate` paired with a `fallback` node id
-- [ ] After any scene change, the `scene-coverage` skill has been run against the affected scene (cases live under `qa/pending/`)
-- [ ] After functional changes, `npm run atelier:scan` has been run and affected artifacts / coverage findings reviewed
+- [ ] After functional changes, the scan (preview status or `npm run atelier:scan`) shows no errors for the touched frames and scenes

@@ -25,7 +25,7 @@ export const generateFrameInputSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe('Optional output path; defaults to .atelier/mocks/<ComponentName>.frame.tsx.'),
+    .describe('Optional output path; defaults to .atelier/frames/<ComponentName>.frame.tsx.'),
   model: z
     .string()
     .min(1)

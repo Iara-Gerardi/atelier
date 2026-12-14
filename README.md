@@ -1,155 +1,238 @@
 # Atelier
 
-A dev-only component preview workbench designed for AI-driven development. Browse React components in isolation, cycle through their states, and walk multi-screen user flows — all without running the full app or touching a backend.
+A dev-only workbench for Next.js apps. Preview components in isolation, switch between their states, and walk whole user flows without running the backend. Frames, scenes and variants are plain TypeScript files, so AI agents can read them as a spec of how the UI should look and behave.
 
-Components are written exactly as they would ship. Each frame file defines the visual states (loading, error, success, variants) as self-contained render functions. Server actions and hooks are intercepted per-frame via Vite aliases, not replaced with fake props — so what you see in Atelier is what ships.
+> **Status: MVP.** Not published to npm yet. Feedback, issues and rough edges are welcome. See [Known limitations](#known-limitations).
 
-The workbench is also the spec surface for agents. Frames, scenes, and variants give agents enough structure to generate components, write QA cases, and verify user flows without executing code.
+- [Try it in 2 minutes](#try-it-in-2-minutes)
+- [Install in your app](#install-in-your-app)
+- [Key concepts](#key-concepts)
+- [Mocking server actions and hooks](#mocking-server-actions-and-hooks)
+- [Configuration](#configuration) · [CLI](#cli) · [AI agents and MCP](#ai-agents-and-mcp)
+- [Known limitations](#known-limitations) · [Developing Atelier](#developing-atelier)
 
-## Features
+## Try it in 2 minutes
 
-- **Isolated component preview** — browse any component without running the full Next.js app
-- **State cycling** — switch between states with one click; each state is a self-contained render function
-- **Authentic rendering** — components use real imports; server actions and hooks are intercepted at the module level via Vite aliases, not replaced with fake props
-- **Auto-registered frames** — drop a `*.frame.tsx` file into `.atelier/mocks/` and it appears in the sidebar automatically; no manual registration
-- **Hot reload** — edits to components or frame files reflect instantly
-- **Canvas mode** — view all components at once with category and tag filtering
-- **Scenes** — define multi-screen user flows in `.atelier/scenes/*.scene.tsx`; each scene wires frames together via outcomes (frame transitions) and optional gates (access control); the mocked `Button` becomes a split dropdown in scene mode automatically
-- **AI frame generation** — generate frame files from a component name with `npm run gen-frame`
-- **MCP server** — exposes the registry to agents via the Atelier MCP so they can read frames and navigate scenes programmatically
-- **Bug tracking** — fixes are documented automatically in `qa/pending/` by the agent
-
-## Stack
-
-- [Next.js 15](https://nextjs.org) (App Router)
-- [React 19](https://react.dev) — Suspense, ErrorBoundary
-- [Vite](https://vite.dev) — hosts the component preview
-- TypeScript (strict)
-- Tailwind CSS v4
-
-## Getting started
+This repo contains Atelier plus a small example app (`app/`, `components/`, `actions/`, `hooks/`) with frames and one scene already written.
 
 ```bash
+git clone https://github.com/Iara-Gerardi/atelier.git
+cd atelier
 npm install
-npm run preview   # starts Vite, opens the Atelier preview in browser
-npm run dev       # starts Next.js app (independent of preview)
+npm run preview        # opens http://localhost:5173/.atelier/index.html
 ```
 
-The preview (`npm run preview`) and the app (`npm run dev`) are fully independent. You don't need to run `npm run dev` to use the workbench.
+Things to try: pick a frame in the sidebar and switch states in the bar above the canvas; open the **AddStudent** scene, change **Auth** to `guest` (the gate redirects to a 404) and back to `professor`, then use the **Go to success** button; press the grid icon for the canvas: every frame laid out like a Figma component set, with all its states as columns and one row per value of the variant axes it uses.
 
-## Environment setup
+## Install in your app
 
-### AI frame generation
+Requirements: Node `^20.19` or `>=22.12`, React 19, Next.js 15 (App Router). The workbench runs in its own Vite server, independent of `next dev`.
 
-`npm run gen-frame` and the Atelier MCP call an LLM to generate frame files. Set one of these in your `.env.local`:
+**1. Install**
 
 ```bash
-# Option A — direct OpenAI
-OPENAI_API_KEY=sk-...
-
-# Option B — AI Gateway (takes precedence over OPENAI_API_KEY)
-AI_GATEWAY_API_KEY=...
+npm install -D github:Iara-Gerardi/atelier
+# once published: npm install -D @iaragerardi/atelier
 ```
 
-If neither key is present, `gen-frame` throws with a clear error. The preview (`npm run preview`) and `npm run dev` do **not** require these keys.
+**2. Add scripts** to your `package.json`:
 
-### MCP server (for agents in VS Code / Cursor)
-
-The MCP server is already configured in `.vscode/mcp.json` and `.cursor/mcp.json`. It requires the preview to be running:
-
-```bash
-npm run preview   # must be running on port 5173
+```json
+{
+  "scripts": {
+    "atelier": "atelier preview",
+    "atelier:scan": "atelier scan"
+  }
+}
 ```
 
-Then start the MCP server from your editor's MCP panel — it connects to `http://localhost:5173` automatically. No additional environment variables are needed.
-
-## Adding a component
-
-**1. Create the component** in `components/`. If it fetches data, call a server action from `actions/` and manage loading/error states via Suspense + ErrorBoundary.
-
-**2. Create a server action** (if needed) in `actions/`. Keep types in a companion `*.types.ts` file — `'use server'` files may only export async functions.
-
-**3. Add a frame file.** The fastest way is to let the AI generate it:
-
-```bash
-npm run gen-frame --src YourComponent --category "Your Category" --tags ui,forms --states idle,loading,error,success
-```
-
-This reads `components/YourComponent.tsx`, infers the frame structure, and writes `.atelier/mocks/YourComponent.frame.tsx`. Review and adjust the output before committing.
-
-To write a frame manually, create `.atelier/mocks/YourComponent.frame.tsx`:
+**3. Write your first frame** at `.atelier/frames/Greeting.frame.tsx`:
 
 ```tsx
-import YourComponent from '@/components/YourComponent'
-import type { StateKey, ComponentState, MockMeta } from '@/.atelier/registry/types'
+import { Greeting } from '@/components/Greeting'
+import type { ComponentState, FrameMeta, StateKey } from '@iaragerardi/atelier/types'
 
-export const meta: MockMeta = {
-  name: 'YourComponent',
-  category: 'Your Category',
-  tags: ['your-tag'],
-}
+export const meta: FrameMeta = { name: 'Greeting', category: 'Demo' }
 
 const states: Record<StateKey, ComponentState> = {
-  loading: {
-    description: 'Skeleton while data loads',
-    render: () => <YourComponent key="loading" />,
-  },
-  error: {
-    description: 'Error state',
-    render: () => <YourComponent key="error" />,
-  },
-  success: {
-    description: 'Data loaded successfully',
-    render: () => <YourComponent key="success" />,
-  },
+  default: { description: 'Signed-in greeting', render: () => <Greeting name="Ada" /> },
+  loading: { description: 'Name still loading', render: () => <Greeting name="" loading /> },
 }
 
 export default states
 ```
 
-The sidebar updates automatically — no registration step needed.
+**4. Run it:** `npm run atelier`. Frames are discovered automatically; there is nothing to register.
 
-**4. Intercept server actions or hooks** (if the component uses them) by adding files to `.atelier/mocks/actions/` or `.atelier/mocks/hooks/`. The Vite config auto-aliases these — no config change needed. See the atelier skill reference for full patterns.
+**5. Ignore generated output** in `.gitignore`:
 
-## Adding a scene
-
-Scenes live in `.atelier/scenes/*.scene.tsx` and are auto-discovered. A scene declares an `initial` node and a map of `nodes`, each pointing at an existing `(frame, state)`.
-
-```tsx
-// .atelier/scenes/MyFlow.scene.tsx
-import type { SceneDef, SceneMeta } from '@/.atelier/registry/types'
-
-export const meta: SceneMeta = { name: 'MyFlow', category: 'Flows' }
-
-const scene: SceneDef = {
-  initial: 'start',
-  nodes: {
-    start: {
-      frame: 'MyForm',
-      state: 'idle',
-      gate: ({ variants }) => variants.auth === 'admin',
-      fallback: 'notFound',
-      gateTrigger: 'Navigate as a non-admin role (e.g. auth=guest)',
-      outcomes: [
-        {
-          id: 'success',
-          frame: 'MyConfirmation',
-          state: 'success',
-          trigger: 'Click the Submit button',
-          description: 'Form accepted; confirmation screen is shown.',
-          default: true,
-        },
-      ],
-    },
-    notFound: { frame: 'NotFound', state: 'default' },
-  },
-}
-
-export default scene
+```
+/.atelier/generated/
+/.atelier/coverage/
 ```
 
-Key rules:
-- `outcome.frame` must differ from the node's own `frame` — outcomes are frame transitions, not state changes. Use the StateBar for intra-frame states.
-- `trigger` is required on every outcome — describes the user action that fires it; used by agents to generate QA test steps.
-- `gateTrigger` is required by convention when `gate` is set — describes the variant condition that fails the gate; agents use it as the setup step for redirect cases.
-- Primary actions must use `@/components/ui/Button` (not `<button>`) to participate in the outcome dropdown automatically.
+**6. Optional: type-check frames.** TypeScript skips dot-folders, so `.atelier/` is not checked by your root `tsconfig.json`. Add `.atelier/tsconfig.json`; the preview fills in `paths` for every mock each time it starts, so types resolve exactly like the preview:
+
+```json
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "baseUrl": "..", "jsx": "react-jsx", "paths": {} },
+  "include": ["./**/*.ts", "./**/*.tsx", "../components/**/*.tsx"]
+}
+```
+
+Then `npx tsc --noEmit -p .atelier/tsconfig.json`.
+
+**7. Optional: configure** with `atelier.config.ts` at the project root (see [Configuration](#configuration)).
+
+## Key concepts
+
+| Concept | What it is | Lives in |
+|---------|-----------|----------|
+| **Frame** | One component previewed in isolation, with a named set of states. | `.atelier/frames/<Name>.frame.tsx` |
+| **State** | One meaningful render of a frame: `loading`, `error`, `empty`, `success`… Each is a `render()` function. | the frame's default export |
+| **Mock** | A browser-safe replacement for a module the component imports (server actions, data hooks). Same path, same exports. | `.atelier/mocks/<same path as the import>` |
+| **Variant** | A global axis the whole app reacts to, such as auth role or locale. Layered on top of frames and scenes. | `.atelier/variants.ts` |
+| **Scene** | A user flow: nodes that point at `(frame, state)`, connected by outcomes. | `.atelier/scenes/<Name>.scene.tsx` |
+| **Feature contract** | A short note naming a feature's goal and entry points; the scan derives which frames it uses. | `features/<slug>/index.md` |
+
+### Frames and states
+
+A frame file exports `meta` (name, category, optional tags and variants) and a default object of states. Render functions stay logic-less: call mock setters, return JSX. Anything that changes what the user sees deserves its own state. The **StateBar** above the canvas switches between them.
+
+### Mocks
+
+Atelier aliases every file under `.atelier/mocks/` over the real module at the same path: `.atelier/mocks/actions/user.ts` replaces `@/actions/user` everywhere in the preview. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`) get built-in shims.
+
+### Variants, and how they differ from states
+
+A value is a **variant** only if all three hold; otherwise it is a frame **state**:
+
+1. It comes from outside the component tree (session, config, device, feature flag).
+2. It persists when the user navigates to another screen.
+3. It is orthogonal: any state of the frame can combine with any value.
+
+Auth role, locale and theme are variants. Form status, empty versus full list, an open modal or a fetch error are states. A frame opts into the axes it reacts to with `meta.variants: ['auth'] as const` and reads them in `render({ variants })`. The **VariantBar** shows the axes the current frame or scene depends on.
+
+### Scenes, outcomes and gates
+
+```tsx
+const scene: SceneDef = {
+  initial: 'form',
+  nodes: {
+    form: {
+      frame: 'SignupForm', state: 'idle',
+      gate: ({ variants }) => variants.auth !== 'guest',   // access control
+      fallback: 'denied',                                 // node shown when the gate fails
+      outcomes: [
+        { id: 'success', frame: 'Confirmation', state: 'success', trigger: 'Click Submit', description: 'Account created', default: true },
+        { id: 'error', frame: 'Confirmation', state: 'error', trigger: 'Click Submit', description: 'Email already used' },
+      ],
+    },
+    denied: { frame: 'NotFound', state: 'default' },
+  },
+}
+```
+
+- An **outcome** is a transition to a *different* frame. Changing state within the same frame is the StateBar's job.
+- The primary action of a component becomes a split button listing the node's outcomes, as long as the component uses `@/components/ui/Button` instead of a raw `<button>` (see [Known limitations](#known-limitations) for installed projects).
+- A **gate** runs on every render; when it returns `false` the scene shows the `fallback` node, and flipping the variant back restores the flow.
+
+### Project scan
+
+`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. If a frame throws, the workbench shows an error card for that frame and keeps working.
+
+## Mocking server actions and hooks
+
+Mock only what a framed component imports, keep the real function's name and signature, and import types from a `*.types.ts` file rather than from the real module:
+
+```ts
+// .atelier/mocks/actions/product.ts  →  replaces @/actions/product
+import type { Product } from '@/actions/product.types'
+
+export const meta = { states: ['success', 'empty', 'error'] as const }
+export type MockState = (typeof meta.states)[number]
+
+const fixtures: Record<MockState, () => Promise<Product[]>> = {
+  success: async () => [{ id: '1', name: 'Lamp', price: 30 }],
+  empty: async () => [],
+  error: async () => { throw new Error('Service unavailable') },
+}
+
+let current: MockState = 'success'
+export function setGetProducts(state: MockState) { current = state }
+export async function getProducts(): Promise<Product[]> { return fixtures[current]() }
+```
+
+In the frame: `render: () => { setGetProducts('empty'); return <ProductList key="empty" /> }`. The `key` makes React remount the component so it fetches again. Full patterns, including hooks: [`.agents/skills/atelier/references/mock-creation.md`](.agents/skills/atelier/references/mock-creation.md).
+
+## Configuration
+
+`atelier.config.ts` is optional; every field has a default. Unknown keys or wrong types stop the preview with a clear error.
+
+```ts
+import { defineAtelierConfig } from '@iaragerardi/atelier/config'
+
+export default defineAtelierConfig({
+  alias: { '@': 'src' },
+})
+```
+
+| Option | Default | Purpose |
+|--------|---------|---------|
+| `alias` | `{ '@': '.' }` | Import aliases; mirror your `tsconfig` `paths`. |
+| `framesDir` | `.atelier/frames` | Where frames live. |
+| `mocksDir` | `.atelier/mocks` | Where mocks live. |
+| `globalCss` | `app/globals.css` | Your global stylesheet, loaded into every frame. `false` to skip. |
+| `port` | `5173` | Preview port. |
+| `nextShims` | `true` | Shims for `next/navigation`, `next/link`, `next/image`, `next/headers`. |
+| `envPrefixes` | `['NEXT_PUBLIC_']` | Env vars exposed to the preview as `process.env.*`. |
+| `scanOnChange` | `true` | Rerun the scan on every change while the preview runs (`ATELIER_SCAN=0` also disables it). |
+
+## CLI
+
+| Command | What it does |
+|---------|--------------|
+| `atelier preview` | Start the workbench. |
+| `atelier scan` | Build the project graph and report problems. `--ci`: read-only, fails only on errors. `--check`: also fails on drift from your last local scan. `--watch`: rescan on change. |
+| `atelier coverage` | Render frames in a headless browser and record which render branches ran (needs the preview running with `ATELIER_COVERAGE=1`). See [docs/project-graph.md](docs/project-graph.md). |
+| `atelier gen-frame` · `gen-scene` | Generate a frame or scene with an LLM; falls back to a template without an API key. |
+| `atelier gen-states` | List a component's candidate states from its source code. See [docs/state-manifests.md](docs/state-manifests.md). |
+| `atelier catalog` | Propose initial feature contracts for an app with none. |
+| `atelier setup` | Choose the AI provider and model for the generators (writes `.atelier/ai.config.json`). |
+| `atelier mcp` | Start the MCP server for coding agents. |
+
+## AI agents and MCP
+
+- **Instructions:** `AGENTS.md` (read by Copilot, Cursor, Codex and Claude Code; `CLAUDE.md` imports it).
+- **Skills:** `.agents/skills/` (with `.claude/skills` symlinked to it). `atelier` covers frames, mocks, scenes and variants; `feature-analyst` maintains feature contracts.
+- **Custom agents:** `frame-creator`, `scene-creator` and `feature-builder` in `.github/agents/` (Copilot format).
+- **MCP server:** preconfigured in `.vscode/mcp.json`, `.cursor/mcp.json` and `.mcp.json`. Tools: `list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_frame`, `generate_scene`, `generate_states`, `scan_project`, `trace_frame`, `capture_frame_coverage`. Listing frames and scanning work without the preview running.
+- **AI provider:** `atelier setup` picks one (Vercel AI Gateway by default; OpenAI, Anthropic and Google also supported). Generators work without a key using templates.
+
+These files ship in this repo; when you install Atelier in another project you currently copy the ones you want. Host-by-host details: [docs/portability.md](docs/portability.md).
+
+## Known limitations
+
+- **Async Server Components cannot render in a frame.** The preview runs in the browser. Frame the presentational component and pass it the data the server component would fetch; the error card says this when it happens.
+- **Installed in another project, scenes have no outcome button and variants are fixed.** The scene-aware `Button` mock and `variants.ts` (with only an `auth` axis) live inside this repo; there is no `atelier init` yet to set them up in your project. Gates and the scene overview still work.
+- **Tailwind CSS v4 is assumed** for your global stylesheet: the preview runs `@tailwindcss/postcss` on CSS. Other setups are untested.
+- **Some AI features use an external service.** `gen-states` review, `catalog` and `scan --review` call TypeSafe's Jev model and need `TYPESAFE_API_KEY`; everything else works without it.
+- **Windows:** clone with `git config core.symlinks true` so `.claude/skills` resolves.
+
+## Developing Atelier
+
+| Path | Contents |
+|------|----------|
+| `.atelier/` | Workbench UI, registry, config, Next shims, plus the example app's frames, mocks and scene |
+| `ai/tools/` | Scanner, coverage, generators |
+| `scripts/` · `bin/` | CLI entry points and the MCP server |
+| `app/` · `components/` · `actions/` · `hooks/` | Example app used as the showcase |
+
+```bash
+npm run typecheck              # workbench, tools and Vite config
+npm test                       # unit tests
+npm run atelier:scan -- --ci   # the check CI runs
+```
+
+CI runs all three on every pull request (`.github/workflows/atelier.yml`). Deeper notes on design and internals live in [`docs/`](docs/README.md).

@@ -8,7 +8,6 @@ const pkgRoot = path.resolve(__dirname, '..')
 
 const COMMANDS = {
   preview: null,
-  lab: 'atelier-lab.ts',
   scan: 'atelier-scan.ts',
   coverage: 'atelier-coverage.ts',
   catalog: 'atelier-catalog.ts',

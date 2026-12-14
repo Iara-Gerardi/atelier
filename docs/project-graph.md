@@ -23,7 +23,7 @@ Generated, git-ignored artifacts:
 | `.atelier/generated/reviews/` | Optional Jev decisions cached by candidate/dependency/model/question fingerprint. |
 | `.atelier/coverage/` | Browser execution receipts per frame, state, variants and interaction plan. |
 
-`npm run atelier:scan -- --check` is read-only and exits nonzero for a missing/stale local baseline or errors. It never advances the baseline. Run a write scan to establish a baseline on a fresh checkout. Warnings and unobserved branches do not fail this check; they require interpretation. `--json` returns the full report. `--root <directory>` selects a project.
+`npm run preview` runs the same scan on every relevant change (`scanOnChange`, off with `ATELIER_SCAN=0`) and keeps `.atelier/generated/` current. `npm run atelier:scan -- --ci` is read-only, needs no baseline and fails only on errors (used by `.github/workflows/atelier.yml`). `npm run atelier:scan -- --check` is read-only and exits nonzero for a missing/stale local baseline or errors. It never advances the baseline. Run a write scan to establish a baseline on a fresh checkout. Warnings and unobserved branches do not fail this check; they require interpretation. `--json` returns the full report. `--root <directory>` selects a project.
 
 ## Graph semantics
 
@@ -61,7 +61,7 @@ npx playwright install chromium
 
 # Starts and closes an isolated instrumented Vite server automatically:
 npm run atelier:coverage -- --frame ExampleForm --state idle
-npm run atelier:coverage -- --plan qa/coverage/frame-smoke.json
+npm run atelier:coverage -- --plan .atelier/plans/frame-smoke.json
 
 # Or use an existing instrumented preview:
 ATELIER_COVERAGE=1 npm run preview
@@ -80,8 +80,8 @@ Receipts distinguish **executed**, **asserted**, and **failed**. `asserted` mean
 
 ## Boundaries
 
-Static extraction covers the repo's TS/TSX conventions and `.atelier/mocks`, `.atelier/scenes`, `.atelier/variants.ts`. The branch transform covers `components/`, `app/`, and their `src/` equivalents. Computed imports, dynamic metadata, arbitrary runtime component selection, CSS-only states and unmodeled dependencies are not proven complete; unresolved constructs are reported where detectable. Custom mock locations/alias conventions require an adapter.
+Static extraction covers the repo's TS/TSX conventions and `.atelier/frames`, `.atelier/mocks`, `.atelier/scenes`, `.atelier/variants.ts`. The branch transform covers `components/`, `app/`, and their `src/` equivalents. Computed imports, dynamic metadata, arbitrary runtime component selection, CSS-only states and unmodeled dependencies are not proven complete; unresolved constructs are reported where detectable. Custom mock locations/alias conventions require an adapter.
 
-Scene objects are parsed, never executed by the scanner. It checks frame/state references, outcome constraints, gate/fallback references, variants, and compatible mock exports. A valid graph does not prove a scene's runtime behavior; new or changed scenes still use `scene-coverage` and QA.
+Scene objects are parsed, never executed by the scanner. It checks frame/state references, outcome constraints, gate/fallback references, variants, and compatible mock exports. A valid graph does not prove a scene's runtime behavior. Walk it in the preview or cover it with `atelier:coverage` plans.
 
 Self-healing is limited to generated indexes, derived tags and fresh reports. Source mocks, states, scenes, variants and feature boundaries remain explicit changes made using the reported evidence. No algorithm infers that an unseen branch is unreachable or that a new local state requires a new outcome/global variant.

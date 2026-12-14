@@ -46,7 +46,7 @@ export async function captureFrame(browser: Browser, url: string, graph: Project
     const page = await context.newPage()
     page.on('pageerror', error => receipt.errors.push(error.message))
     const target = new URL('/.atelier/index.html', url)
-    target.searchParams.set('story', frame.name)
+    target.searchParams.set('frame', frame.name)
     target.searchParams.set('state', plan.state)
     target.searchParams.set('v', Object.entries(variants).map(([key, value]) => `${key}:${value}`).join(','))
     await page.goto(target.toString(), { waitUntil: 'load', timeout: 30000 })

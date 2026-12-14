@@ -32,8 +32,14 @@ interface FigmaCanvasProps {
   contentHeight: number
   /** Re-runs initial fit when this key changes (e.g. switching scenes). */
   fitKey?: string
-  /** Wait to auto-fit until bounds are ready (e.g. all initial snapshots measured). */
+  /**
+   * Wait to auto-fit until bounds are ready (e.g. all initial snapshots
+   * measured). Content stays hidden until that first fit, so the canvas opens
+   * already framed instead of jumping from 100% to fit.
+   */
   readyToFit?: boolean
+  /** Shown in place of the content until the first fit. */
+  loadingLabel?: string
   canvasRef?: Ref<FigmaCanvasHandle>
   onBackgroundClick?: () => void
   children: ReactNode
@@ -52,6 +58,7 @@ export default function FigmaCanvas({
   contentHeight,
   fitKey = 'default',
   readyToFit = true,
+  loadingLabel,
   canvasRef,
   onBackgroundClick,
   children,
@@ -70,6 +77,8 @@ export default function FigmaCanvas({
     moved: boolean
   } | null>(null)
   const fittedKeyRef = useRef<string | null>(null)
+  const [revealed, setRevealed] = useState(false)
+  const [fitRetry, setFitRetry] = useState(0)
 
   const computeFitCamera = useCallback(
     (rect: CanvasRect, maxZoom = 1): Camera | null => {
@@ -90,14 +99,15 @@ export default function FigmaCanvas({
   )
 
   const fitAll = useCallback(
-    (animate = true) => {
+    (animate = true): boolean => {
       const next = computeFitCamera(
         { x: 0, y: 0, width: contentWidth, height: contentHeight },
         1,
       )
-      if (!next) return
+      if (!next) return false
       setSmoothTransition(animate)
       setCamera(next)
+      return true
     },
     [computeFitCamera, contentWidth, contentHeight],
   )
@@ -123,14 +133,20 @@ export default function FigmaCanvas({
 
   useEffect(() => {
     fittedKeyRef.current = null
+    setRevealed(false)
   }, [fitKey])
 
   useEffect(() => {
     if (!readyToFit || contentWidth <= 0 || contentHeight <= 0) return
     if (fittedKeyRef.current === fitKey) return
+    if (!fitAll(false)) {
+      // Viewport not laid out yet: try again on the next frame.
+      const raf = window.requestAnimationFrame(() => setFitRetry((n) => n + 1))
+      return () => window.cancelAnimationFrame(raf)
+    }
     fittedKeyRef.current = fitKey
-    fitAll(false)
-  }, [readyToFit, contentWidth, contentHeight, fitKey, fitAll])
+    setRevealed(true)
+  }, [readyToFit, contentWidth, contentHeight, fitKey, fitAll, fitRetry])
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -286,12 +302,24 @@ export default function FigmaCanvas({
           transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
           transformOrigin: '0 0',
           transition: smoothTransition ? 'transform 220ms cubic-bezier(0.2, 0, 0, 1)' : 'none',
+          visibility: revealed ? 'visible' : 'hidden',
         }}
       >
         {children}
       </div>
 
+      {!revealed && (
+        <div
+          role="status"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-xs text-gray-500"
+        >
+          <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600" />
+          {loadingLabel ?? 'Loading…'}
+        </div>
+      )}
+
       {/* Minimal Figma zoom controls */}
+      {revealed && (
       <div
         role="toolbar"
         aria-label="Canvas zoom controls"
@@ -345,6 +373,7 @@ export default function FigmaCanvas({
           </svg>
         </button>
       </div>
+      )}
     </div>
   )
 }

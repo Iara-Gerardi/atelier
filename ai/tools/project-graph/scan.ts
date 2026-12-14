@@ -223,7 +223,6 @@ export function scanProject(rootDir = process.cwd()): ProjectGraph {
       if (property(node, 'gate')) {
         const fallback = stringValue(property(node, 'fallback'))
         if (!fallback || !keys.includes(fallback)) warn('invalid-fallback', file, `${name} gate has no valid fallback.`, 'error')
-        if (!stringValue(property(node, 'gateTrigger'))) warn('missing-gate-trigger', file, `${name} has no gateTrigger.`)
       }
       const outcomesNode = property(node, 'outcomes')
       const outcomes = outcomesNode ? arrayValues(outcomesNode) : []

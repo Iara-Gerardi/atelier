@@ -12,7 +12,7 @@ function fixture(){
   const put=(file:string,source:string)=>{mkdirSync(path.dirname(path.join(root,file)),{recursive:true});writeFileSync(path.join(root,file),source)}
   put('actions/save.ts','export function save(){return true}')
   put('components/Form.tsx',`import {save} from '../actions/save'; export function Form({error}){if(error)return <p>Error</p>; return <button onClick={save}>Save</button>}`)
-  put('.atelier/mocks/Form.frame.tsx',`import {Form} from '../../components/Form'; export const meta={name:'Form'};export default {idle:{render:()=> <Form error={false}/>}}`)
+  put('.atelier/frames/Form.frame.tsx',`import {Form} from '../../components/Form'; export const meta={name:'Form'};export default {idle:{render:()=> <Form error={false}/>}}`)
   return {root,put}
 }
 describe('incremental Jev review',()=>{

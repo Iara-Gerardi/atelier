@@ -2,13 +2,16 @@ import path from 'node:path'
 import { watch } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { runProjectScan } from '../ai/tools/project-graph/run'
+import { isScanInput } from '../ai/tools/project-graph/source'
 
 async function main() {
   const { values } = parseArgs({ options: {
-    root: { type: 'string' }, check: { type: 'boolean' }, watch: { type: 'boolean' },
+    root: { type: 'string' }, check: { type: 'boolean' }, ci: { type: 'boolean' }, watch: { type: 'boolean' },
     review: { type: 'boolean' }, 'review-model': { type: 'string' }, json: { type: 'boolean' },
   } })
-  if (values.watch && values.check) throw new Error('--watch and --check are mutually exclusive')
+  if (values.watch && (values.check || values.ci)) throw new Error('--watch cannot be combined with --check or --ci')
+  // --ci: read-only and baseline-free. Fails only on error findings, so it works on a fresh checkout.
+  const readOnly = Boolean(values.check || values.ci)
   const root = path.resolve(values.root ?? process.cwd())
   let running = false
   let pending = false
@@ -16,7 +19,7 @@ async function main() {
     if (running) { pending = true; return }
     running = true
     try {
-      const { graph, report, drift } = await runProjectScan({ rootDir: root, check: values.check, review: values.review, reviewModel: values['review-model'] })
+      const { graph, report, drift } = await runProjectScan({ rootDir: root, check: readOnly, review: values.review, reviewModel: values['review-model'] })
       if (values.json) console.log(JSON.stringify({ drift, ...report }, null, 2))
       else {
         console.log(`Atelier: ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.features.length} features, ${graph.usages.length} frame usages.`)
@@ -24,7 +27,9 @@ async function main() {
         for (const finding of report.findings.filter(finding => finding.severity !== 'info')) console.log(`[${finding.severity}] ${finding.code} ${finding.file}: ${finding.message}`)
         console.log('Full graph and evidence: .atelier/generated/{graph,features,report}.json')
       }
-      if (values.check) process.exitCode = drift || report.findings.some(finding => finding.severity === 'error') ? 1 : 0
+      const errors = report.findings.some(finding => finding.severity === 'error')
+      if (values.ci) process.exitCode = errors ? 1 : 0
+      else if (values.check) process.exitCode = drift || errors ? 1 : 0
     } catch (error) {
       if (!values.watch) throw error
       console.error(`Atelier scan failed: ${String(error)}`)
@@ -37,8 +42,7 @@ async function main() {
     let timer: ReturnType<typeof setTimeout> | undefined
     const watcher = watch(root, { recursive: true }, (_event, filename) => {
       const file = String(filename ?? '').replaceAll('\\', '/')
-      if (/(^|\/)(node_modules|\.git|\.next|coverage|generated|reports|dist|build|\.devtools)(\/|$)/.test(file)) return
-      if (!/\.[cm]?[jt]sx?$|(?:^|\/)tsconfig[^/]*\.json$|^(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$|^features\/[^/]+\/index\.md$/.test(file)) return
+      if (!isScanInput(file)) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => void scan(), 300)
     })

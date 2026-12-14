@@ -2,7 +2,7 @@ import { registry } from './registry'
 import type { Outcome, RegistryEntry, SceneEntry, SceneNode, StateKey } from './registry/types'
 import type { VariantKey, VariantValues } from './variants'
 import { SceneActionContext, type SceneActionContextValue } from './SceneActionContext'
-import LabFrame from './LabFrame'
+import FrameSurface from './FrameSurface'
 import StateBar from './StateBar'
 
 interface SceneCanvasProps {
@@ -266,16 +266,15 @@ export default function SceneCanvas({
         />
       )}
 
-      <LabFrame
+      <FrameSurface
         frameName={frameName}
         stateKey={stateKey}
         renderKey={renderKey}
-        variants={visibleVariants as Record<string, string>}
       >
         <SceneActionContext.Provider value={action}>
           {state.render({ variants: visibleVariants })}
         </SceneActionContext.Provider>
-      </LabFrame>
+      </FrameSurface>
     </div>
   )
 }

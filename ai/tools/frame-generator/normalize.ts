@@ -8,8 +8,8 @@ interface NormalizeFrameParams {
   variants: string[]
 }
 
-const META_EXPORT_PATTERN = /export const meta\s*(?::\s*MockMeta(?:<[^>]+>)?)?\s*=\s*\{/
-const META_EXPORT_GLOBAL_PATTERN = /export const meta\s*(?::\s*MockMeta(?:<[^>]+>)?)?\s*=\s*\{/g
+const META_EXPORT_PATTERN = /export const meta\s*(?::\s*FrameMeta(?:<[^>]+>)?)?\s*=\s*\{/
+const META_EXPORT_GLOBAL_PATTERN = /export const meta\s*(?::\s*FrameMeta(?:<[^>]+>)?)?\s*=\s*\{/g
 
 function findObjectEndIndex(source: string, openingBraceIndex: number): number {
   let depth = 0
@@ -71,7 +71,7 @@ export function normalizeFrameSource(
 ): string {
   const variantGeneric = makeVariantGeneric(params.variants)
   const componentImportLine = params.componentImportStatement
-  const typeImportLine = "import type { StateKey, ComponentState, MockMeta } from '@/.atelier/registry/types'"
+  const typeImportLine = "import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'"
 
   let source = unwrapFence(generatedText)
 
@@ -89,7 +89,7 @@ export function normalizeFrameSource(
     source = `${typeImportLine}\n${source}`
   }
 
-  const metaTyped = `export const meta: MockMeta${variantGeneric} = {`
+  const metaTyped = `export const meta: FrameMeta${variantGeneric} = {`
   if (META_EXPORT_PATTERN.test(source)) {
     source = source.replace(META_EXPORT_PATTERN, metaTyped)
     source = removeDuplicateMetaExports(source)

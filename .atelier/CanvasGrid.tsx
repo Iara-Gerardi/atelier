@@ -1,157 +1,82 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { RegistryEntry, StateKey } from '@/.atelier/registry/types'
-import type { VariantKey, VariantValues } from './variants'
+import type { PartialVariants, VariantValues } from './variants'
 import FigmaCanvas, { type CanvasRect, type FigmaCanvasHandle } from './FigmaCanvas'
 import { useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
+import { cellTaskKey, layoutCanvas, LAYOUT, variantRows, type CanvasSet } from './canvasLayout'
 
 interface CanvasGridProps {
   entries: RegistryEntry[]
+  /** Current global variant values; the selected cell is the one in the matching row. */
   variants: VariantValues
   selectedFrameName?: string
+  selectedStateKey?: StateKey
   focusRequest?: { frameName: string; seq: number } | null
-  onSelectFrame?: (frameName: string, stateKey: StateKey) => void
-  onOpenFrame?: (frameName: string, stateKey: StateKey) => void
+  onSelectFrame?: (frameName: string, stateKey: StateKey, variants?: PartialVariants) => void
+  /** Open the live frame; `variants` are the values of the cell's row. */
+  onOpenFrame?: (frameName: string, stateKey: StateKey, variants: PartialVariants) => void
 }
 
-interface PlacedArtboard {
-  entry: RegistryEntry
-  stateKey: StateKey
-  taskKey: string
-  x: number
-  y: number
-  width: number
-  height: number
+/** Figma's component purple, used for component sets and their titles. */
+const SET_COLOR = '#9747FF'
+const SELECT_COLOR = '#0d99ff'
+
+function ComponentSetIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="shrink-0">
+      <path d="M6 0.8 8.2 3 6 5.2 3.8 3Zm0 6L8.2 9 6 11.2 3.8 9ZM3 3.8 5.2 6 3 8.2 0.8 6Zm6 0L11.2 6 9 8.2 6.8 6Z" fill={SET_COLOR} />
+    </svg>
+  )
 }
 
-const PAD_X = 48
-const PAD_Y = 56
-const COL_GAP = 88
-const ROW_GAP = 96
-const MAX_ROW_WIDTH = 1680
-const PLACEHOLDER_W = 320
-const PLACEHOLDER_H = 180
-
-function visibleVariantsFor(
-  entry: RegistryEntry,
-  variants: VariantValues,
-): Partial<VariantValues> {
-  const keys = (entry.variants ?? []) as readonly VariantKey[]
-  return Object.fromEntries(keys.map((k) => [k, variants[k]])) as Partial<VariantValues>
-}
-
-function serializeVisibleVariants(
-  entry: RegistryEntry,
-  variants: VariantValues,
-): string {
-  const keys = (entry.variants ?? []) as readonly VariantKey[]
-  return keys.map((k) => `${k}=${variants[k]}`).join(',')
-}
-
+/**
+ * Frames canvas laid out like a Figma sticker sheet: one component set per
+ * frame showing every state (columns) for every value of the variant axes it
+ * opts into (rows), grouped into sections by category. See canvasLayout.ts.
+ */
 export default function CanvasGrid({
   entries,
   variants,
   selectedFrameName,
+  selectedStateKey,
   focusRequest,
   onSelectFrame,
   onOpenFrame,
 }: CanvasGridProps) {
   const canvasRef = useRef<FigmaCanvasHandle>(null)
-  const [stateOverrides, setStateOverrides] = useState<Record<string, StateKey>>({})
   const lastFocusedSeq = useRef<number>(-1)
-
-  const resolvedStates = useMemo(() => {
-    const map: Record<string, StateKey> = {}
-    for (const entry of entries) {
-      const keys = Object.keys(entry.states)
-      const override = stateOverrides[entry.name]
-      map[entry.name] = override && entry.states[override] ? override : keys[0] ?? ''
-    }
-    return map
-  }, [entries, stateOverrides])
 
   const tasks: SnapshotTask[] = useMemo(
     () =>
-      entries
-        .filter((entry) => Boolean(resolvedStates[entry.name]))
-        .map((entry) => {
-          const stateKey = resolvedStates[entry.name]
-          const vSig = serializeVisibleVariants(entry, variants)
-          const visible = visibleVariantsFor(entry, variants)
-          return {
-            key: `frame::${entry.name}::${stateKey}::${vSig}`,
-            render: () => entry.states[stateKey].render({ variants: visible }),
-          }
-        }),
-    [entries, resolvedStates, variants],
+      entries.flatMap((entry) =>
+        variantRows(entry).rows.flatMap((row) =>
+          Object.keys(entry.states).map((stateKey) => ({
+            key: cellTaskKey(entry, stateKey, row),
+            render: () => entry.states[stateKey].render({ variants: row }),
+          })),
+        ),
+      ),
+    [entries],
   )
 
   const { snapshots, stage } = useFrozenSnapshots(tasks)
-
-  const { artboards, contentWidth, contentHeight, initialReady } = useMemo(() => {
-    const placed: PlacedArtboard[] = []
-    let cursorX = PAD_X
-    let cursorY = PAD_Y
-    let rowMaxH = 0
-    let maxRight = PAD_X
-
-    for (const entry of entries) {
-      const stateKey = resolvedStates[entry.name]
-      if (!stateKey) continue
-      const vSig = serializeVisibleVariants(entry, variants)
-      const taskKey = `frame::${entry.name}::${stateKey}::${vSig}`
-      const snap = snapshots[taskKey]
-      const width = snap?.width ?? PLACEHOLDER_W
-      const height = snap?.height ?? PLACEHOLDER_H
-
-      if (cursorX > PAD_X && cursorX + width > PAD_X + MAX_ROW_WIDTH) {
-        cursorX = PAD_X
-        cursorY += rowMaxH + ROW_GAP
-        rowMaxH = 0
-      }
-
-      placed.push({
-        entry,
-        stateKey,
-        taskKey,
-        x: cursorX,
-        y: cursorY,
-        width,
-        height,
-      })
-
-      cursorX += width + COL_GAP
-      maxRight = Math.max(maxRight, cursorX - COL_GAP)
-      rowMaxH = Math.max(rowMaxH, height)
-    }
-
-    const totalW = maxRight + PAD_X
-    const totalH = cursorY + rowMaxH + PAD_Y
-    const allMeasured = tasks.every((t) => Boolean(snapshots[t.key]))
-
-    return {
-      artboards: placed,
-      contentWidth: totalW,
-      contentHeight: totalH,
-      initialReady: allMeasured,
-    }
-  }, [entries, resolvedStates, variants, snapshots, tasks])
+  const layout = useMemo(() => layoutCanvas(entries, (key) => snapshots[key]), [entries, snapshots])
+  const measuredCount = tasks.filter((t) => Boolean(snapshots[t.key])).length
+  const allMeasured = measuredCount === tasks.length
 
   useEffect(() => {
     if (!focusRequest || focusRequest.seq === lastFocusedSeq.current) return
-    const match = artboards.find((a) => a.entry.name === focusRequest.frameName)
-    if (!match) return
-    // Wait until the target artboard's snapshot has settled so its coordinates are final
-    if (!snapshots[match.taskKey]) return
-
+    const set = layout.sets.find((s) => s.entry.name === focusRequest.frameName)
+    if (!set || !set.cells.every((cell) => snapshots[cell.taskKey])) return
     lastFocusedSeq.current = focusRequest.seq
-    const focusBounds: CanvasRect = {
-      x: Math.max(0, match.x - 40),
-      y: Math.max(0, match.y - 48),
-      width: match.width + 80,
-      height: match.height + 80,
+    const bounds: CanvasRect = {
+      x: Math.max(0, set.x - 40),
+      y: Math.max(0, set.y - LAYOUT.setTitle - 40),
+      width: set.width + 80,
+      height: set.height + LAYOUT.setTitle + 80,
     }
-    canvasRef.current?.focusRect(focusBounds)
-  }, [focusRequest, artboards, snapshots])
+    canvasRef.current?.focusRect(bounds)
+  }, [focusRequest, layout, snapshots])
 
   if (entries.length === 0) {
     return (
@@ -166,95 +91,161 @@ export default function CanvasGrid({
       {stage}
       <FigmaCanvas
         canvasRef={canvasRef}
-        contentWidth={contentWidth}
-        contentHeight={contentHeight}
+        contentWidth={layout.width}
+        contentHeight={layout.height}
         fitKey="frames-canvas"
-        readyToFit={initialReady}
+        readyToFit={allMeasured}
+        loadingLabel={`Rendering frames… ${measuredCount}/${tasks.length}`}
       >
-        {artboards.map(({ entry, stateKey, taskKey, x, y, width, height }) => {
-          const snap = snapshots[taskKey]
-          const stateKeys = Object.keys(entry.states)
-          const isSelected = selectedFrameName === entry.name
-
-          return (
-            <div
-              key={entry.name}
-              style={{ position: 'absolute', left: x, top: y, width }}
-            >
-              {/* Subtle Figma-style artboard label + inline state switcher */}
-              <div
-                data-canvas-interactive="true"
-                onPointerDown={(e) => e.stopPropagation()}
-                className="mb-1.5 flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectFrame?.(entry.name, stateKey)}
-                  onDoubleClick={() => onOpenFrame?.(entry.name, stateKey)}
-                  title="Click to select · Double-click to open live frame"
-                  className={`truncate text-[11px] font-medium transition-colors ${
-                    isSelected
-                      ? 'text-[#0d99ff]'
-                      : 'text-gray-500 hover:text-gray-800'
-                  }`}
-                >
-                  {entry.name}
-                </button>
-
-                {stateKeys.length > 1 && (
-                  <>
-                    <span aria-hidden="true" className="text-[10px] text-gray-300">/</span>
-                    <select
-                      aria-label={`${entry.name} state`}
-                      value={stateKey}
-                      onChange={(e) => {
-                        const nextState = e.target.value
-                        setStateOverrides((prev) => ({
-                          ...prev,
-                          [entry.name]: nextState,
-                        }))
-                        onSelectFrame?.(entry.name, nextState)
-                      }}
-                      className="cursor-pointer rounded bg-transparent px-1 py-0 text-[11px] text-gray-400 transition-colors hover:bg-black/5 hover:text-gray-700 focus:outline-none"
-                    >
-                      {stateKeys.map((k) => (
-                        <option key={k} value={k}>
-                          {k}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
-              </div>
-
-              {/* Raw UI artboard — frozen DOM snapshot */}
-              <div
-                onClick={() => onSelectFrame?.(entry.name, stateKey)}
-                onDoubleClick={() => onOpenFrame?.(entry.name, stateKey)}
-                title="Double-click to open live frame"
-                style={{ width, height }}
-                className={`relative transition-shadow ${
-                  isSelected
-                    ? 'ring-2 ring-[#0d99ff] ring-offset-2 ring-offset-[#f5f5f5]'
-                    : 'hover:ring-1 hover:ring-[#0d99ff]/50 hover:ring-offset-1 hover:ring-offset-[#f5f5f5]'
-                }`}
-              >
-                {snap ? (
-                  <div
-                    className="pointer-events-none"
-                    dangerouslySetInnerHTML={{ __html: snap.html }}
-                  />
-                ) : (
-                  <div
-                    style={{ width, height }}
-                    className="animate-pulse rounded-lg bg-gray-200/70"
-                  />
-                )}
-              </div>
-            </div>
-          )
-        })}
+        {layout.sections.map((section) => (
+          <div
+            key={section.category}
+            style={{ position: 'absolute', left: section.x, top: section.y }}
+            className="text-sm font-semibold uppercase tracking-wider whitespace-nowrap text-gray-400"
+          >
+            {section.category}
+          </div>
+        ))}
+        {layout.sets.map((set) => (
+          <ComponentSet
+            key={set.entry.name}
+            set={set}
+            snapshots={snapshots}
+            selected={selectedFrameName === set.entry.name}
+            selectedStateKey={selectedStateKey}
+            variants={variants}
+            onSelectFrame={onSelectFrame}
+            onOpenFrame={onOpenFrame}
+          />
+        ))}
       </FigmaCanvas>
+    </>
+  )
+}
+
+interface ComponentSetProps {
+  set: CanvasSet
+  snapshots: ReturnType<typeof useFrozenSnapshots>['snapshots']
+  selected: boolean
+  selectedStateKey?: StateKey
+  variants: VariantValues
+  onSelectFrame?: CanvasGridProps['onSelectFrame']
+  onOpenFrame?: CanvasGridProps['onOpenFrame']
+}
+
+function ComponentSet({ set, snapshots, selected, selectedStateKey, variants, onSelectFrame, onOpenFrame }: ComponentSetProps) {
+  const { entry } = set
+  const firstState = set.columns[0]?.stateKey ?? ''
+  const hasRowLabels = set.rowAxisLabel !== '' || set.rows.length > 1
+  const labelX = set.x + LAYOUT.setPad
+
+  return (
+    <>
+      {/* Set title, like a Figma component set name above its dashed frame */}
+      <button
+        type="button"
+        data-canvas-interactive="true"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => onSelectFrame?.(entry.name, selected && selectedStateKey ? selectedStateKey : firstState)}
+        onDoubleClick={() => onOpenFrame?.(entry.name, firstState, set.cells[0]?.variants ?? {})}
+        title="Click to select · Double-click to open the live frame"
+        style={{ position: 'absolute', left: set.x, top: set.y - LAYOUT.setTitle, height: LAYOUT.setTitle - 8, color: SET_COLOR }}
+        className="flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap hover:underline"
+      >
+        <ComponentSetIcon />
+        {entry.name}
+        {entry.tags && entry.tags.length > 0 && (
+          <span className="font-normal text-gray-400">· {entry.tags.join(', ')}</span>
+        )}
+      </button>
+
+      <div
+        aria-label={`${entry.name} component set`}
+        style={{
+          position: 'absolute',
+          left: set.x,
+          top: set.y,
+          width: set.width,
+          height: set.height,
+          borderColor: SET_COLOR,
+          borderStyle: 'dashed',
+          borderWidth: selected ? 2 : 1,
+        }}
+        className="rounded-md bg-white"
+      />
+
+      {hasRowLabels && set.rowAxisLabel && (
+        <div
+          style={{ position: 'absolute', left: labelX, top: set.y + LAYOUT.setPad, color: SET_COLOR }}
+          className="text-[11px] font-medium whitespace-nowrap"
+        >
+          {set.rowAxisLabel}
+        </div>
+      )}
+
+      {set.columns.map((col) => (
+        <div
+          key={col.stateKey}
+          title={entry.states[col.stateKey]?.description}
+          style={{ position: 'absolute', left: col.x, top: set.y + LAYOUT.setPad, width: col.width }}
+          className="truncate text-[11px] font-medium text-gray-500"
+        >
+          {col.label}
+        </div>
+      ))}
+
+      {hasRowLabels &&
+        set.rows.map((row) => (
+          <div
+            key={row.label}
+            title={row.label}
+            style={{ position: 'absolute', left: labelX, top: row.y, width: LAYOUT.rowLabel - 16 }}
+            className="truncate text-[11px] text-gray-500"
+          >
+            {row.label}
+          </div>
+        ))}
+
+      {set.cells.map((cell) => {
+        const snap = snapshots[cell.taskKey]
+        const isSelected =
+          selected &&
+          selectedStateKey === cell.stateKey &&
+          Object.entries(cell.variants).every(([axis, value]) => variants[axis as keyof VariantValues] === value)
+        return (
+          <div
+            key={cell.taskKey}
+            onClick={() => onSelectFrame?.(entry.name, cell.stateKey, cell.variants)}
+            onDoubleClick={() => onOpenFrame?.(entry.name, cell.stateKey, cell.variants)}
+            title={`${entry.name} · ${cell.stateKey} — double-click to open`}
+            style={{
+              position: 'absolute',
+              left: cell.x,
+              top: cell.y,
+              width: cell.width,
+              height: cell.height,
+              outline: isSelected ? `2px solid ${SELECT_COLOR}` : undefined,
+              outlineOffset: 4,
+            }}
+            className={isSelected ? '' : 'hover:outline hover:outline-1 hover:outline-offset-4 hover:outline-[#0d99ff]/60'}
+          >
+            {snap ? (
+              <div data-atelier-preview className="pointer-events-none" dangerouslySetInnerHTML={{ __html: snap.html }} />
+            ) : (
+              <div style={{ width: cell.width, height: cell.height }} className="animate-pulse rounded-lg bg-gray-200/70" />
+            )}
+          </div>
+        )
+      })}
+
+      {set.omittedRows > 0 && (
+        <div
+          style={{ position: 'absolute', left: set.x, top: set.y + set.height + 6 }}
+          className="text-[11px] whitespace-nowrap text-gray-400"
+        >
+          +{set.omittedRows} more variant combinations not shown
+        </div>
+      )}
     </>
   )
 }

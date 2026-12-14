@@ -8,10 +8,12 @@
  * The user-facing config lives at the project root in `atelier.config.ts` and
  * is authored with {@link defineAtelierConfig}. Everything is optional: an
  * empty config resolves to defaults that match the reference layout
- * (`@` → project root, mocks under `.atelier/mocks`, `app/globals.css`).
+ * (`@` → project root, frames under `.atelier/frames`, mocks under
+ * `.atelier/mocks`, `app/globals.css`).
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { z } from 'zod'
 
 /** User-authored config. Every field is optional. */
 export interface AtelierUserConfig {
@@ -28,6 +30,18 @@ export interface AtelierUserConfig {
    * `@/lib/api`. Default: `.atelier/mocks`.
    */
   mocksDir?: string
+  /**
+   * Directory (relative to project root) that holds frame files
+   * (`*.frame.tsx`). Frames are previews, not mocks, so they live apart from
+   * the mirrored mocks. Default: `.atelier/frames`.
+   */
+  framesDir?: string
+  /**
+   * Re-run the project scan (graph, impact report, contract checks) whenever a
+   * relevant file changes while the preview runs. Can also be disabled with
+   * `ATELIER_SCAN=0`. Default: `true`.
+   */
+  scanOnChange?: boolean
   /**
    * Global stylesheet imported once before any frame renders, relative to the
    * project root. Set to `false` to disable. Default: `app/globals.css`.
@@ -46,11 +60,6 @@ export interface AtelierUserConfig {
    * (read from `.env` / `.env.local`). Default: `['NEXT_PUBLIC_']`.
    */
   envPrefixes?: string[]
-  /**
-   * Enable the experimental Lab Mode UI and Vite plugin in the workbench.
-   * Can also be enabled via `ATELIER_LAB=1`. Default: `false`.
-   */
-  lab?: boolean
 }
 
 /** Fully-resolved config with absolute paths. Produced by {@link resolveConfig}. */
@@ -58,11 +67,12 @@ export interface ResolvedAtelierConfig {
   root: string
   alias: Record<string, string>
   mocksDir: string
+  framesDir: string
+  scanOnChange: boolean
   globalCss: string | null
   port: number
   nextShims: boolean
   envPrefixes: string[]
-  lab: boolean
 }
 
 /** A single mirrored mock discovered under the mocks directory. */
@@ -79,11 +89,37 @@ export interface MockEntry {
 const DEFAULTS: Required<Omit<AtelierUserConfig, 'alias'>> & { alias: Record<string, string> } = {
   alias: { '@': '.' },
   mocksDir: '.atelier/mocks',
+  framesDir: '.atelier/frames',
+  scanOnChange: true,
   globalCss: 'app/globals.css',
   port: 5173,
   nextShims: true,
   envPrefixes: ['NEXT_PUBLIC_'],
-  lab: false,
+}
+
+const userConfigSchema = z.strictObject({
+  alias: z.record(z.string(), z.string()).optional(),
+  mocksDir: z.string().optional(),
+  framesDir: z.string().optional(),
+  scanOnChange: z.boolean().optional(),
+  globalCss: z.union([z.string(), z.literal(false)]).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  nextShims: z.boolean().optional(),
+  envPrefixes: z.array(z.string()).optional(),
+})
+
+/**
+ * Validate the default export of `atelier.config.ts`. The file is loaded at
+ * runtime, so its type annotation is not a guarantee: a typo such as
+ * `frameDir` must fail loudly instead of being ignored.
+ */
+export function parseAtelierConfig(value: unknown, source = 'atelier.config.ts'): AtelierUserConfig {
+  const result = userConfigSchema.safeParse(value ?? {})
+  if (result.success) return result.data
+  const issues = result.error.issues
+    .map((issue) => `  - ${issue.path.join('.') || '(root)'}: ${issue.message}`)
+    .join('\n')
+  throw new Error(`Invalid Atelier config in ${source}:\n${issues}`)
 }
 
 /**
@@ -116,21 +152,16 @@ export function resolveConfig(
     globalCss = existsSync(abs) ? abs : null
   }
 
-  const envLab =
-    process.env.ATELIER_LAB === '1' ||
-    process.env.ATELIER_LAB === 'true' ||
-    process.env.NEXT_PUBLIC_ATELIER_LAB === '1' ||
-    process.env.NEXT_PUBLIC_ATELIER_LAB === 'true'
-
   return {
     root,
     alias: resolvedAlias,
     mocksDir: path.resolve(root, cfg.mocksDir ?? DEFAULTS.mocksDir),
+    framesDir: path.resolve(root, cfg.framesDir ?? DEFAULTS.framesDir),
+    scanOnChange: process.env.ATELIER_SCAN === '0' ? false : cfg.scanOnChange ?? DEFAULTS.scanOnChange,
     globalCss,
     port: cfg.port ?? DEFAULTS.port,
     nextShims: cfg.nextShims ?? DEFAULTS.nextShims,
     envPrefixes: cfg.envPrefixes ?? DEFAULTS.envPrefixes,
-    lab: cfg.lab ?? (envLab || DEFAULTS.lab),
   }
 }
 

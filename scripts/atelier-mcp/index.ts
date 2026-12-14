@@ -9,13 +9,10 @@ import {
   runGenerateStateManifest,
 } from '../../ai/tools/generate-states'
 import { runProjectScan } from '../../ai/tools/project-graph/run'
+import { buildFrameCatalog } from '../../ai/tools/scene-generator/infer'
 import { scanProject } from '../../ai/tools/project-graph/scan'
 import { coveragePlanSchema } from '../../ai/tools/project-graph/coverage'
 import { runFrameCoverage } from '../../ai/tools/project-graph/capture'
-import { inventoryLabForFrame } from '../../ai/tools/lab/extract'
-import { interpretLabSession } from '../../ai/tools/lab/interpret'
-import { listLabExperiments } from '../../ai/tools/lab/store'
-import { dismantleLabs } from '../../ai/tools/lab/dismantle'
 
 const ATELIER_URL = process.env.ATELIER_URL ?? 'http://localhost:5173'
 const REGISTRY_URL = `${ATELIER_URL}/api/registry`
@@ -28,7 +25,7 @@ interface StateInfo {
   description: string | null
 }
 
-interface StoryInfo {
+interface FrameInfo {
   name: string
   category: string
   tags: string[]
@@ -36,23 +33,38 @@ interface StoryInfo {
 }
 
 // ---------------------------------------------------------------------------
-// Registry fetch (always live — driven by running Atelier server)
+// Frame registry: live from the running preview, static parse as fallback
 // ---------------------------------------------------------------------------
 
-async function fetchRegistry(): Promise<StoryInfo[]> {
-  const res = await fetch(REGISTRY_URL)
-  if (!res.ok) throw new Error(`Registry fetch failed: ${res.status} ${res.statusText}`)
-  return res.json() as Promise<StoryInfo[]>
+async function fetchFrames(): Promise<{ frames: FrameInfo[]; live: boolean }> {
+  try {
+    const res = await fetch(REGISTRY_URL, { signal: AbortSignal.timeout(2000) })
+    if (res.ok) return { frames: (await res.json()) as FrameInfo[], live: true }
+  } catch {
+    // Preview not running: fall back to parsing the frame files.
+  }
+  const catalog = await buildFrameCatalog(process.cwd())
+  return {
+    live: false,
+    frames: catalog.map((entry) => ({
+      name: entry.name,
+      category: '',
+      tags: [],
+      states: Object.fromEntries(entry.states.map((state) => [state, { description: null }])),
+    })),
+  }
 }
 
-function findStory(registry: StoryInfo[], name: string): StoryInfo {
-  const story = registry.find((s) => s.name === name)
-  if (!story) {
-    const available = registry.map((s) => s.name).join(', ')
-    throw new Error(`Story "${name}" not found. Available: ${available}`)
+function findFrame(frames: FrameInfo[], name: string): FrameInfo {
+  const frame = frames.find((f) => f.name === name)
+  if (!frame) {
+    const available = frames.map((f) => f.name).join(', ')
+    throw new Error(`Frame "${name}" not found. Available: ${available}`)
   }
-  return story
+  return frame
 }
+
+const STATIC_NOTE = '(static parse: start `npm run preview` for categories, tags and state descriptions)'
 
 // ---------------------------------------------------------------------------
 // Playwright browser (lazy, shared)
@@ -76,9 +88,9 @@ process.on('exit', () => { browser?.close() })
 process.on('SIGINT', () => { browser?.close(); process.exit(0) })
 process.on('SIGTERM', () => { browser?.close(); process.exit(0) })
 
-async function navigateToStory(story: string, state: string): Promise<void> {
+async function navigateToFrame(frame: string, state: string): Promise<void> {
   const page = await getPage()
-  const url = `${ATELIER_URL}/?story=${encodeURIComponent(story)}&state=${encodeURIComponent(state)}`
+  const url = `${ATELIER_URL}/?frame=${encodeURIComponent(frame)}&state=${encodeURIComponent(state)}`
   await page.goto(url, { waitUntil: 'networkidle' })
 }
 
@@ -124,76 +136,75 @@ server.tool(
   },
 )
 
-// list_stories ---------------------------------------------------------------
+// list_frames ----------------------------------------------------------------
 
 server.tool(
-  'list_stories',
-  'Use only during a QA verification pass to enumerate registered component stories. Do not call to answer general questions about what components exist in the codebase — read source files instead.',
-
+  'list_frames',
+  'List registered Atelier frames with their states. Works without the preview (static parse); with `npm run preview` running it also returns categories, tags and state descriptions.',
   {
     category: z.string().optional().describe('Filter by category name (case-sensitive)'),
     tag: z.string().optional().describe('Filter by tag (case-sensitive)'),
   },
   async ({ category, tag }) => {
-    const registry = await fetchRegistry()
-    const filtered = registry.filter((s) => {
-      if (category && s.category !== category) return false
-      if (tag && !s.tags.includes(tag)) return false
+    const { frames, live } = await fetchFrames()
+    const filtered = frames.filter((f) => {
+      if (category && f.category !== category) return false
+      if (tag && !f.tags.includes(tag)) return false
       return true
     })
     const text = filtered
-      .map((s) => `${s.name} [${s.category}]${s.tags.length ? ` (${s.tags.join(', ')})` : ''} — states: ${Object.keys(s.states).join(', ')}`)
+      .map((f) => `${f.name}${f.category ? ` [${f.category}]` : ''}${f.tags.length ? ` (${f.tags.join(', ')})` : ''} — states: ${Object.keys(f.states).join(', ')}`)
       .join('\n')
-    return { content: [{ type: 'text', text: text || 'No stories match the filter.' }] }
+    return { content: [{ type: 'text', text: [text || 'No frames match the filter.', live ? '' : STATIC_NOTE].filter(Boolean).join('\n') }] }
   }
 )
 
-// get_story_info -------------------------------------------------------------
+// get_frame_info -------------------------------------------------------------
 
 server.tool(
-  'get_story_info',
-  'Use during a QA verification pass to inspect a story\'s states and metadata. Do not call speculatively — only when verifying a specific component as part of a QA run.',
-
+  'get_frame_info',
+  "Inspect one frame's states and metadata. Works without the preview (static parse); descriptions need `npm run preview` running.",
   {
-    story: z.string().describe('Exact story name (e.g. "Badge", "ExampleSearchTab")'),
+    frame: z.string().describe('Exact frame name (meta.name, e.g. "Badge", "ExampleSearchTab")'),
   },
-  async ({ story }) => {
-    const registry = await fetchRegistry()
-    const entry = findStory(registry, story)
+  async ({ frame }) => {
+    const { frames, live } = await fetchFrames()
+    const entry = findFrame(frames, frame)
     const lines = [
-      `Story: ${entry.name}`,
-      `Category: ${entry.category}`,
+      `Frame: ${entry.name}`,
+      `Category: ${entry.category || '(unknown)'}`,
       `Tags: ${entry.tags.join(', ') || '(none)'}`,
       '',
       'States:',
       ...Object.entries(entry.states).map(
         ([key, { description }]) => `  ${key}: ${description ?? '(no description)'}`
       ),
+      ...(live ? [] : ['', STATIC_NOTE]),
     ]
     return { content: [{ type: 'text', text: lines.join('\n') }] }
   }
 )
 
-// navigate_to_story ----------------------------------------------------------
+// navigate_to_frame ----------------------------------------------------------
 
 server.tool(
-  'navigate_to_story',
-  'Open a story state in the live Atelier browser preview. Only use when the running Atelier dev server is needed for QA verification. Requires Atelier to be running on localhost. Do not call unless explicitly performing a QA verification run.',
-
+  'navigate_to_frame',
+  'Open a frame state in the live Atelier preview (headless browser) for visual checks. Requires `npm run preview` running.',
   {
-    story: z.string().describe('Exact story name'),
+    frame: z.string().describe('Exact frame name'),
     state: z.string().describe('State key to activate'),
   },
-  async ({ story, state }) => {
-    const registry = await fetchRegistry()
-    const entry = findStory(registry, story)
+  async ({ frame, state }) => {
+    const res = await fetch(REGISTRY_URL).catch(() => null)
+    if (!res?.ok) throw new Error(`Atelier preview is not reachable at ${ATELIER_URL}. Start it with \`npm run preview\`.`)
+    const entry = findFrame((await res.json()) as FrameInfo[], frame)
     if (!(state in entry.states)) {
       const available = Object.keys(entry.states).join(', ')
-      throw new Error(`State "${state}" not found in "${story}". Available: ${available}`)
+      throw new Error(`State "${state}" not found in "${frame}". Available: ${available}`)
     }
-    await navigateToStory(story, state)
+    await navigateToFrame(frame, state)
     return {
-      content: [{ type: 'text', text: `Navigated to ${story} / ${state}` }],
+      content: [{ type: 'text', text: `Navigated to ${frame} / ${state}` }],
     }
   }
 )
@@ -202,7 +213,7 @@ server.tool(
 
 server.tool(
   'generate_frame',
-  'Generate a strongly-typed Atelier frame from one source component file. Use mode=preview to inspect output without writing files, or mode=write to create/update the frame under .atelier/mocks/.',
+  'Generate a strongly-typed Atelier frame from one source component file. Use mode=preview to inspect output without writing files, or mode=write to create/update the frame under .atelier/frames/.',
   {
     componentPath: generateFrameInputSchema.shape.componentPath,
     componentName: generateFrameInputSchema.shape.componentName,
@@ -237,7 +248,7 @@ server.tool(
 
 server.tool(
   'generate_frame_from_chat',
-  'Chat-friendly wrapper for generate_frame that accepts a component name and infers components/<name>.tsx. Use mode=preview to inspect output or mode=write to create/update a frame under .atelier/mocks/.',
+  'Chat-friendly wrapper for generate_frame that accepts a component name and infers components/<name>.tsx. Use mode=preview to inspect output or mode=write to create/update a frame under .atelier/frames/.',
   {
     componentName: z
       .string()
@@ -318,7 +329,7 @@ server.tool(
 
 server.tool(
   'generate_scene',
-  'Generate a strongly-typed Atelier scene that wires existing frames under .atelier/mocks/ into a user flow. Outcomes are frame-to-frame transitions only. Use mode=preview to inspect output without writing, or mode=write to create/update the scene under .atelier/scenes/.',
+  'Generate a strongly-typed Atelier scene that wires existing frames under .atelier/frames/ into a user flow. Outcomes are frame-to-frame transitions only. Use mode=preview to inspect output without writing, or mode=write to create/update the scene under .atelier/scenes/.',
   {
     name: generateSceneInputSchema.shape.name,
     description: generateSceneInputSchema.shape.description,
@@ -347,69 +358,6 @@ server.tool(
         : `${header}Scene file written successfully.`
 
     return { content: [{ type: 'text', text }] }
-  }
-)
-
-// lab_interpret -------------------------------------------------------------
-
-server.tool(
-  'lab_interpret',
-  'Interpret a frame and its component closure using the low-cost Lab Mode workflow to surface likely edits (styles, props, copy, constants, layout) and quick presets.',
-  {
-    frame: z.string().min(1).describe('Frame name (e.g. "HomePage", "ExampleForm")'),
-    state: z.string().default('default').describe('State key to evaluate'),
-    skipAi: z.boolean().default(false).describe('Run deterministic AST heuristic only without Jev'),
-  },
-  async ({ frame, state, skipAi }) => {
-    const rootDir = process.cwd()
-    const inventory = inventoryLabForFrame(rootDir, frame)
-    const measures = inventory.nodes.map((node) => ({
-      nodeId: node.id,
-      instances: node.repeat.kind === 'map' ? 4 : 1,
-      areaRatio: node.kind === 'style' ? 0.25 : 0.15,
-      visible: true,
-      computed: {},
-    }))
-    const session = await interpretLabSession({
-      rootDir,
-      inventory,
-      measures,
-      state,
-      variants: {},
-      skipAi,
-    })
-    return { content: [{ type: 'text', text: JSON.stringify(session, null, 2) }] }
-  }
-)
-
-// lab_list ------------------------------------------------------------------
-
-server.tool(
-  'lab_list',
-  'List stored throwaway Lab Mode experiments under .atelier/labs/.',
-  {
-    frame: z.string().optional().describe('Optional frame name filter'),
-  },
-  async ({ frame }) => {
-    const experiments = listLabExperiments(process.cwd(), frame)
-    return { content: [{ type: 'text', text: JSON.stringify(experiments, null, 2) }] }
-  }
-)
-
-// lab_dismantle -------------------------------------------------------------
-
-server.tool(
-  'lab_dismantle',
-  'Dismantle throwaway Lab Mode experiments, cached interpretations, and optional snapshots cleanly.',
-  {
-    frame: z.string().optional().describe('Frame name whose throwaway labs should be dismantled'),
-    experimentId: z.string().optional().describe('Specific stored lab experiment ID to dismantle'),
-    all: z.boolean().default(false).describe('Dismantle all throwaway labs across the repository'),
-    restoreSnapshotId: z.string().optional().describe('Optional snapshot ID to revert before dismantling'),
-  },
-  async (input) => {
-    const result = dismantleLabs(process.cwd(), input)
-    return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
   }
 )
 

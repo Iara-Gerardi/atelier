@@ -14,6 +14,13 @@ export default defineAtelierConfig({
   // intercepts every `@/lib/api` import. Default: '.atelier/mocks'.
   // mocksDir: '.atelier/mocks',
 
+  // Directory holding frame files (*.frame.tsx). Default: '.atelier/frames'.
+  // framesDir: '.atelier/frames',
+
+  // Re-run the project scan on every relevant file change while the preview
+  // runs (also disable with ATELIER_SCAN=0). Default: true.
+  // scanOnChange: true,
+
   // Global stylesheet imported before any frame renders. Default 'app/globals.css'.
   // globalCss: 'app/globals.css',
 
@@ -25,7 +32,4 @@ export default defineAtelierConfig({
 
   // Env prefixes exposed to the preview via process.env.*. Default ['NEXT_PUBLIC_'].
   // envPrefixes: ['NEXT_PUBLIC_'],
-
-  // Experimental Lab Mode UI and Vite plugin. Default false (can also set ATELIER_LAB=1).
-  // lab: false,
 })

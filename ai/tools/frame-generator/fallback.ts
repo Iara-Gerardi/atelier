@@ -90,10 +90,10 @@ export function buildFallbackFrameSource(input: {
     })
     .join('\n')
 
-  return `import type { StateKey, ComponentState, MockMeta as MockFrame } from '@/.atelier/registry/types'
+  return `import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
 ${componentImportStatement}
 
-export const meta: MockFrame = {
+export const meta: FrameMeta = {
 ${metaLines.join('\n')}
 }
 

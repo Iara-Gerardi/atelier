@@ -5,9 +5,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
 import type { RegistryEntry } from './.atelier/registry/types'
-import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
-import { labPlugin } from './ai/tools/lab/plugin'
+import { buildAliases, parseAtelierConfig, resolveConfig, writeTsconfigPaths } from './.atelier/config'
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
+import { scanOnChangePlugin } from './ai/tools/project-graph/scan-plugin'
 
 const WORKBENCH_DIR = path.join(__dirname, '.atelier')
 const SHIMS_DIR = path.join(WORKBENCH_DIR, 'shims')
@@ -39,11 +39,9 @@ function envDefine(
   mode: string,
   root: string,
   prefixes: string[],
-  lab: boolean,
 ): Record<string, string> {
   const define: Record<string, string> = {
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),
-    'process.env.ATELIER_LAB': JSON.stringify(lab ? '1' : '0'),
   }
   for (const prefix of prefixes) {
     const env = loadEnv(mode, root, prefix)
@@ -125,14 +123,14 @@ export default defineConfig(async (env) => {
   const root = process.cwd()
   const installed = path.join(root, '.atelier') !== WORKBENCH_DIR
   const configPath = path.join(root, 'atelier.config.ts')
-  const userConfig = existsSync(configPath) ? (await loadConfigFromFile(env, configPath, root))?.config : undefined
-  const atelier = resolveConfig(userConfig, root)
+  // loadConfigFromFile types its result as a Vite config; validate it as an Atelier config instead.
+  const loaded = existsSync(configPath) ? await loadConfigFromFile(env, configPath, root) : null
+  const atelier = resolveConfig(loaded ? parseAtelierConfig(loaded.config, configPath) : undefined, root)
 
   return {
     root,
     plugins: [
-      ...(atelier.lab ? [labPlugin(root)] : []),
-      renderCoveragePlugin(root), react(),
+      renderCoveragePlugin(root), scanOnChangePlugin(root, atelier.scanOnChange), react(),
       tsconfigSyncPlugin(atelier), workbenchPlugin(installed, atelier.globalCss),
     ],
     css: {
@@ -140,12 +138,12 @@ export default defineConfig(async (env) => {
         plugins: [tailwindcss],
       },
     },
-    define: envDefine(env.mode, root, atelier.envPrefixes, atelier.lab),
+    define: envDefine(env.mode, root, atelier.envPrefixes),
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: [
         { find: '/.atelier/main.tsx', replacement: path.join(WORKBENCH_DIR, 'main.tsx') },
-        { find: 'atelier:mocks', replacement: atelier.mocksDir },
+        { find: 'atelier:frames', replacement: atelier.framesDir },
         { find: 'atelier:scenes', replacement: path.join(root, '.atelier/scenes') },
         ...(atelier.globalCss ? [{ find: STYLES_ALIAS, replacement: atelier.globalCss }] : []),
         ...(atelier.nextShims ? shimAliases() : []),

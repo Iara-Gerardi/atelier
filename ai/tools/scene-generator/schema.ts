@@ -14,7 +14,7 @@ export const generateSceneInputSchema = z.object({
   entryFrame: z
     .string()
     .min(1)
-    .describe('Frame name of the initial node (must exist in .atelier/mocks/).'),
+    .describe('Frame name of the initial node (must exist in .atelier/frames/).'),
   entryState: z
     .string()
     .default('')

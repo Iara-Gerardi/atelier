@@ -214,7 +214,7 @@ export function useFrozenSnapshots(tasks: readonly SnapshotTask[]): {
         zIndex: -1,
       }}
     >
-      <div key={activeTask.key} ref={slotRef}>
+      <div key={activeTask.key} ref={slotRef} data-atelier-preview>
         <ErrorBoundary FallbackComponent={SnapshotErrorFallback}>
           <Suspense fallback={<SnapshotSuspenseFallback />}>
             {activeTask.render()}

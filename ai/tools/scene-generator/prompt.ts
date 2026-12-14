@@ -48,7 +48,7 @@ export function buildScenePrompt(input: BuildScenePromptInput): string {
     '- Every node.state / outcome.state must be a declared state of that frame.',
     '- Every outcome needs: id, frame (different from its node.frame), state, trigger, description.',
     '- Exactly one outcome per node that has outcomes is marked default: true.',
-    '- If a node is gated, set gate: ({ variants }) => <boolean>, a fallback node id, and a gateTrigger string.',
+    '- If a node is gated, set gate: ({ variants }) => <boolean>, and a fallback node id.',
     '- End with: export default scene',
     '',
     'Frame catalog (only source of truth for frame + state names):',

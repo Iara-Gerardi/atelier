@@ -1,7 +1,7 @@
 {
   "name": "@iaragerardi/atelier",
   "version": "0.1.1",
-  "description": "Dev-only React/Next.js component preview workbench, project graph, and low-cost Lab Mode AI tool.",
+  "description": "Dev-only React/Next.js component preview workbench with scenes, variants and a project graph for AI agents.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Iara-Gerardi/atelier.git"
@@ -12,8 +12,7 @@
     "nextjs",
     "vite",
     "workbench",
-    "ai",
-    "lab-mode"
+    "ai"
   ],
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
@@ -23,10 +22,15 @@
     "atelier": "bin/atelier.mjs"
   },
   "exports": {
-    ".": "./.atelier/config/index.ts",
-    "./config": "./.atelier/config/index.ts",
+    ".": {
+      "types": "./.atelier/config/index.ts",
+      "default": "./.atelier/config/define.mjs"
+    },
+    "./config": {
+      "types": "./.atelier/config/index.ts",
+      "default": "./.atelier/config/define.mjs"
+    },
     "./types": "./.atelier/registry/types.ts",
-    "./lab": "./ai/tools/lab/index.ts",
     "./graph": "./ai/tools/project-graph/run.ts"
   },
   "files": [
@@ -36,23 +40,25 @@
     ".atelier/*.ts",
     ".atelier/*.tsx",
     ".atelier/index.html",
+    ".atelier/workbench.css",
     ".atelier/tsconfig.json",
     ".atelier/config/",
     ".atelier/registry/",
     ".atelier/shims/",
     ".github/agents/",
-    ".github/skills/",
+    ".agents/skills/",
     "vite.atelier.config.ts",
     "atelier.config.ts",
     "README.md",
-    "!ai/tools/**/*.test.ts"
+    "!ai/tools/**/*.test.ts",
+    "!.atelier/**/*.test.ts"
   ],
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "preview": "vite --config vite.atelier.config.ts",
-    "typecheck": "tsc --noEmit -p .atelier/tsconfig.json",
+    "typecheck": "tsc --noEmit -p .atelier/tsconfig.json && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.vite.json",
     "mcp:atelier": "tsx scripts/atelier-mcp/index.ts",
     "atelier:setup": "tsx scripts/atelier-setup.ts",
     "gen-frame": "tsx scripts/generate-frame.ts",
@@ -62,12 +68,8 @@
     "atelier:watch": "node --import tsx scripts/atelier-scan.ts --watch",
     "atelier:catalog": "node --import tsx scripts/atelier-catalog.ts",
     "atelier:coverage": "node --import tsx scripts/atelier-coverage.ts",
-    "atelier:personalize": "node --import tsx scripts/atelier-personalize.ts",
-    "atelier:lab": "node --import tsx scripts/atelier-lab.ts",
-    "test": "vitest run ai/tools",
-    "test:graph": "vitest run ai/tools/project-graph",
-    "test:personalize": "vitest run ai/tools/personalize",
-    "test:lab": "vitest run ai/tools/lab"
+    "test": "vitest run ai/tools .atelier",
+    "test:graph": "vitest run ai/tools/project-graph"
   },
   "dependencies": {
     "@ai-sdk/devtools": "^1.0.40",
@@ -100,5 +102,8 @@
     "@vitest/browser": "^4.1.5",
     "@vitest/browser-playwright": "^4.1.5",
     "vitest": "^4.1.5"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   }
 }

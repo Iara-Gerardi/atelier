@@ -19,7 +19,6 @@ export interface VariantAxis<T extends string = string> {
  * Adding an axis here automatically:
  *   - appears in the VariantBar dropdown (when at least one visible frame
  *     opts into it via `meta.variants`),
- *   - is enumerable by the scene-coverage skill,
  *   - gets a typed value union via the derived `VariantValues` map below.
  */
 export const variantAxes = {
@@ -70,7 +69,7 @@ export const defaultVariants: VariantValues = Object.fromEntries(
 /**
  * Lookup helper: returns the rich metadata for a single value of an axis, or
  * `undefined` if the value isn't in the axis's enum. Used by VariantBar and
- * by the scene-coverage skill to render or document a chosen variant value.
+ * by agents to document a chosen variant value.
  */
 export function describeValue<K extends VariantKey>(
   axis: K,

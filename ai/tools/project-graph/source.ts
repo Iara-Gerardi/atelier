@@ -13,7 +13,32 @@ export const frameId = (file: string): string => `frame:${file}`
 export const stateId = (file: string, state: string): string => `state:${file}#${state}`
 export const lineOf = (node: ts.Node): number => node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1
 
-const omitted = new Set(['node_modules', '.git', '.next', '.vercel', 'coverage', 'dist', 'build', 'out', '.devtools', '.cache', 'generated', 'reports', 'labs'])
+const anywhere = new Set(['node_modules', '.git'])
+const rootOnly = new Set(['.next', '.vercel', 'coverage', 'dist', 'build', 'out', '.devtools', '.cache'])
+const generatedPrefixes = ['.atelier/generated/', '.atelier/coverage/']
+
+/**
+ * Build output and Atelier's own generated folders. Folder names such as
+ * `reports` or `build` are only ignored at the project root, so app code like
+ * `app/reports/page.tsx` is still scanned and watched.
+ */
+export function isIgnoredPath(file: string): boolean {
+  const parts = file.split('/')
+  if (parts.some(part => anywhere.has(part))) return true
+  if (rootOnly.has(parts[0]) || parts[0].startsWith('.env')) return true
+  return generatedPrefixes.some(prefix => file.startsWith(prefix))
+}
+
+/** Files whose content feeds the project graph. */
+export function isScanInput(file: string): boolean {
+  if (isIgnoredPath(file)) return false
+  if (/(?:\.test|\.spec|\.d)\.[cm]?[jt]sx?$/.test(file)) return false
+  return /\.[cm]?[jt]sx?$/.test(file)
+    || /^(?:features\/[^/]+\/index\.md|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file)
+    || /(?:^|\/)tsconfig[^/]*\.json$/.test(file)
+}
+
+
 export function projectFiles(root: string): string[] {
   let files: string[]
   try {
@@ -21,15 +46,13 @@ export function projectFiles(root: string): string[] {
     files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean)
   } catch {
     const walk = (dir: string): string[] => readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap(entry => {
-      if (omitted.has(entry.name) || entry.name.startsWith('.env')) return []
       const file = posix(path.join(dir, entry.name))
+      if (isIgnoredPath(file) || isIgnoredPath(`${file}/`)) return []
       return entry.isDirectory() ? walk(file) : entry.isFile() ? [file] : []
     })
     files = walk('')
   }
-  return [...new Set(files)].filter(file => !file.split('/').some(part => omitted.has(part)) && (
-    /\.[cm]?[jt]sx?$/.test(file) || /^(?:features\/[^/]+\/index\.md|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file) || /(?:^|\/)tsconfig[^/]*\.json$/.test(file)
-  )).filter(file => !/(?:\.test|\.spec|\.d)\.[cm]?[jt]sx?$/.test(file)).sort()
+  return [...new Set(files)].filter(isScanInput).sort()
 }
 
 export function readSources(root: string): Record<string, string> {

@@ -1,6 +1,6 @@
 import type { RegistryEntry, StateKey } from '@/.atelier/registry/types'
 import type { VariantKey, VariantValues } from './variants'
-import LabFrame from './LabFrame'
+import FrameSurface from './FrameSurface'
 
 interface ComponentCanvasProps {
   entry: RegistryEntry
@@ -22,14 +22,13 @@ export default function ComponentCanvas({ entry, activeState, variants }: Compon
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {description && <p className="sr-only">{description}</p>}
-      <LabFrame
+      <FrameSurface
         frameName={entry.name}
         stateKey={activeState in entry.states ? activeState : Object.keys(entry.states)[0]}
         renderKey={renderKey}
-        variants={visibleVariants as Record<string, string>}
       >
         {render({ variants: visibleVariants })}
-      </LabFrame>
+      </FrameSurface>
     </div>
   )
 }

@@ -1,0 +1,62 @@
+/*
+ * Atelier's own UI styles. Compiled by Tailwind from the workbench sources in
+ * this folder, so the workbench looks the same whether or not the host project
+ * uses Tailwind, and whether Atelier runs from this repo or from node_modules
+ * (Tailwind's automatic detection skips node_modules).
+ *
+ * No preflight: it would also restyle the host's components inside frames.
+ * The reset below only touches Atelier's chrome. Everything rendered from a
+ * frame lives under [data-atelier-preview] and keeps the host's own styles.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './';
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+  }
+
+  :where(.atelier-ui, .atelier-ui *:not([data-atelier-preview], [data-atelier-preview] *)),
+  :where(.atelier-ui *:not([data-atelier-preview], [data-atelier-preview] *))::before,
+  :where(.atelier-ui *:not([data-atelier-preview], [data-atelier-preview] *))::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+
+  :where(.atelier-ui) {
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :where(.atelier-ui :is(button, input, select, textarea):not([data-atelier-preview] *)) {
+    font: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    appearance: none;
+  }
+
+  :where(.atelier-ui :is(button, select):not([data-atelier-preview] *)) {
+    cursor: pointer;
+  }
+
+  :where(.atelier-ui :is(h1, h2, h3, h4, h5, h6):not([data-atelier-preview] *)) {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  :where(.atelier-ui :is(ol, ul):not([data-atelier-preview] *)) {
+    list-style: none;
+  }
+
+  :where(.atelier-ui :is(svg, img):not([data-atelier-preview] *)) {
+    display: block;
+    vertical-align: middle;
+  }
+}

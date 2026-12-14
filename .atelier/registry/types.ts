@@ -12,14 +12,14 @@ export interface ComponentState<TKeys extends VariantKey = never> {
   description?: string
 }
 
-export interface MockMeta<TKeys extends VariantKey = never> {
+export interface FrameMeta<TKeys extends VariantKey = never> {
   name: string
   category: string
   tags?: string[]
   variants?: readonly TKeys[]
 }
 
-export interface RegistryEntry extends MockMeta {
+export interface RegistryEntry extends FrameMeta {
   states: Record<StateKey, ComponentState>
 }
 
@@ -53,14 +53,13 @@ export interface Outcome {
   state: StateKey
   /**
    * Required. Plain-language explanation of why this outcome exists; surfaces
-   * as the dropdown item subtitle and is consumed by the scene-coverage skill
-   * when generating qa cases.
+   * as the dropdown item subtitle.
    */
   description: string
   /**
    * Required. Plain-language description of the user action that fires this
-   * outcome (e.g. "Click the Submit button"). Used by agents to generate the
-   * action step in "How to reach this state" sections of qa cases.
+   * outcome (e.g. "Click the Submit button"). Documents the flow for people
+   * and agents reading the scene.
    *
    * The literal `'auto'` marks an outcome that is **not** user-triggered: the
    * frame itself dispatches it (via `useSceneOutcome().dispatch`) when some
@@ -98,13 +97,6 @@ export interface SceneNode {
   gate?: (ctx: RenderContext) => boolean
   /** Node id to redirect to when `gate` fails. Required when `gate` is set. */
   fallback?: string
-  /**
-   * Plain-language description of the variant condition that causes the gate
-   * to fail (e.g. "Navigate as a role without professor or admin access").
-   * Required by convention when `gate` is set; used by agents as the setup
-   * step for redirect qa cases so they do not need to parse the gate function.
-   */
-  gateTrigger?: string
 }
 
 export interface SceneMeta {
