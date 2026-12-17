@@ -52,7 +52,7 @@ export default function CanvasGrid({
         variantRows(entry).rows.flatMap((row) =>
           Object.keys(entry.states).map((stateKey) => ({
             key: cellTaskKey(entry, stateKey, row),
-            render: () => entry.states[stateKey].render({ variants: row }),
+            frame: entry.name, state: stateKey, variants: row,
           })),
         ),
       ),
@@ -230,7 +230,7 @@ function ComponentSet({ set, snapshots, selected, selectedStateKey, variants, on
             className={isSelected ? '' : 'hover:outline hover:outline-1 hover:outline-offset-4 hover:outline-[#0d99ff]/60'}
           >
             {snap ? (
-              <div data-atelier-preview className="pointer-events-none" dangerouslySetInnerHTML={{ __html: snap.html }} />
+              <div data-atelier-preview data-atelier-frozen="" inert className="pointer-events-none" dangerouslySetInnerHTML={{ __html: snap.html }} />
             ) : (
               <div style={{ width: cell.width, height: cell.height }} className="animate-pulse rounded-lg bg-gray-200/70" />
             )}

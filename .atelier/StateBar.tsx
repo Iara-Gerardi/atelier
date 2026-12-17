@@ -16,7 +16,7 @@ export default function StateBar({ states, activeState, descriptions, onChange }
     <div
       role="toolbar"
       aria-label="Component states"
-      className="flex items-center gap-1 border-b border-gray-200 bg-white px-4 py-2"
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-gray-200 bg-white px-4 py-2"
     >
       {states.map((key) => (
         <button

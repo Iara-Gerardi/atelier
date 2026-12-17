@@ -195,7 +195,7 @@ export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGra
       const visible = visibleVariantsFor(entry, variants)
       out.push({
         key: `scene-screen::${screen.frame}::${screen.state}::${vSig}`,
-        render: () => stateObj.render({ variants: visible }),
+        frame: entry.name, state: screen.state, variants: visible,
       })
     }
     return out
@@ -476,7 +476,7 @@ export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGra
               >
                 {snap ? (
                   <div
-                    data-atelier-preview
+                    data-atelier-preview data-atelier-frozen="" inert
                     className="pointer-events-none"
                     dangerouslySetInnerHTML={{ __html: snap.html }}
                   />

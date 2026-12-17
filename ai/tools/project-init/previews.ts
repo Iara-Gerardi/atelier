@@ -1,3 +1,4 @@
+import { sampleValue } from './fixtures'
 import ts from 'typescript'
 import path from 'node:path'
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
@@ -29,25 +30,30 @@ export function componentsOf(sf: ts.SourceFile, checker: ts.TypeChecker): Compon
     const props: Prop[] = []
     if (parameter) {
       const type = checker.getTypeOfSymbolAtLocation(parameter, declaration)
-      for (const prop of type.getProperties()) {
+      // A discriminated union exposes only shared properties on the union
+      // itself. Include the required fields of each branch for its controls.
+      const shared = new Set(type.getProperties().map(p => p.name))
+      const properties = new Map(type.getProperties().map(p => [p.name, p]))
+      if (type.isUnion()) {
+        for (const branch of type.types) {
+          for (const prop of branch.getProperties()) {
+            if (!properties.has(prop.name) && !(prop.flags & ts.SymbolFlags.Optional)) properties.set(prop.name, prop)
+          }
+        }
+      }
+      for (const prop of properties.values()) {
         if (!/^[a-zA-Z_][\w-]*$/.test(prop.name) || ['key', 'ref', '__proto__', 'dangerouslySetInnerHTML'].includes(prop.name)) continue
-        const propType = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(prop, declaration))
+        const rawType = checker.getTypeOfSymbolAtLocation(prop, declaration)
+        const propType = checker.getNonNullableType(rawType)
         const options = propType.isUnion() ? propType.types.filter(t => t.isStringLiteral()).map(t => t.value) : []
         const optional = Boolean(prop.flags & ts.SymbolFlags.Optional)
         const inherited = prop.declarations?.every(item => item.getSourceFile().fileName.includes('/node_modules/'))
-        if (optional && inherited && !['disabled', 'checked', 'required', 'readOnly'].includes(prop.name)) continue
-        let value = 'undefined'
-        if (options.length) value = JSON.stringify(options[0])
-        else if (propType.flags & ts.TypeFlags.BooleanLike) value = 'false'
-        else if (optional) continue
-        else if (propType.getCallSignatures().length) value = '() => {}'
-        else if (checker.isArrayType(propType)) value = '[]'
-        else if (propType.flags & ts.TypeFlags.NumberLike) value = '1'
-        else if (propType.flags & ts.TypeFlags.StringLike || prop.name === 'children') value = JSON.stringify(name + ' ' + prop.name)
-        else if (propType.isStringLiteral()) value = JSON.stringify(propType.value)
-        else if (propType.isNumberLiteral()) value = String(propType.value)
-        else if (propType.flags & ts.TypeFlags.Object || propType.isIntersection()) value = '{}'
-        props.push({ name: prop.name, options, value })
+        const label = prop.name === 'children' && /(?:Button|Badge|Link|Card|Tab|Label|Btn)$/.test(name)
+        if (optional && inherited && !label && !['disabled', 'checked', 'required', 'readOnly'].includes(prop.name)) continue
+        if (optional && !label && !options.length && !(propType.flags & ts.TypeFlags.BooleanLike)) continue
+        const value = options.length ? JSON.stringify(options[0]) : label ? JSON.stringify(name.replace(/([a-z])([A-Z])/g, '$1 $2'))
+          : sampleValue(checker, rawType, prop.name)
+        props.push({ name: prop.name, options: shared.has(prop.name) ? options : [], value })
       }
     }
     components.push({ name, imported, props })
@@ -83,6 +89,7 @@ function frameSource(component: Component, file: string, name: string, source: s
   const states = [...cases].sort(([a], [b]) => Number(b === 'default') - Number(a === 'default'))
   const importName = component.imported === 'default' ? 'Preview' : '{ ' + component.imported + ' as Preview }'
   const lines = [
+    '// Atelier typed fixtures v1',
     'import ' + importName + ' from ' + JSON.stringify(source),
     'export const meta = ' + JSON.stringify({ name, category: 'Auto', variants: axes }),
     'export default {',

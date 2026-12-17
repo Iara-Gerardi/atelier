@@ -201,3 +201,41 @@ test.each(['gemini', 'jev'])('filters unsupported proposals in the %s workflow a
     vi.unstubAllEnvs()
   }
 })
+
+test('generates bounded nested data, labels and callbacks for interactive frames', async () => {
+  const root = await makeProject(false)
+  await mkdir(path.join(root, 'components'))
+  await writeFile(path.join(root, 'components/ActionButton.tsx'), `
+    type Item = { title: string; owner: { id: number }; next: Item }
+    export function ActionButton(props: { items: Item[]; children?: string; onClick: () => void }) {
+      return <button onClick={props.onClick}>{props.items[0].owner.id}{props.children}</button>
+    }
+  `)
+  const result = await runAtelierInit({ rootDir: root, staticOnly: true })
+  const frames = await Promise.all(result.previews!.files.filter(file => file.endsWith('.frame.tsx'))
+    .map(file => readFile(path.join(root, 'atelier', file), 'utf8')))
+  const button = frames.find(text => text.includes('ActionButton as Preview'))!
+  expect(button).toContain('"items": [{"title": "Sample title", "owner": {"id": 1}')
+  expect(button).toContain('"children": "Action Button"')
+  expect(button).toContain('"onClick": () => {}')
+  expect(button.length).toBeLessThan(1500)
+})
+
+test('upgrades old generated fixtures in memory and leaves edited frames untouched', async () => {
+  const { legacyFixtures } = await import('./preview-plugin')
+  const { generatedPreview } = await import('../project-graph/source')
+  const root = await makeProject(false)
+  await writeFile(path.join(root, 'tsconfig.json'), '{"compilerOptions":{"jsx":"preserve","strict":true}}')
+  await writeFile(path.join(root, 'Profile.tsx'), `
+    export function Profile(props: { user: { name: string }; state: 'ready' | 'busy' }) {
+      return <div>{props.user.name}</div>
+    }
+  `)
+  const original = generatedPreview(`import { Profile as Preview } from "./Profile"
+export default { busy: { render: () => <Preview {...({"user": {}, "state": "busy"} as unknown as React.ComponentProps<typeof Preview>)} /> } }
+`)
+  const id = path.join(root, 'Profile.frame.tsx')
+  const transform = legacyFixtures(root).transform as (text: string, id: string) => { code: string } | undefined
+  expect(transform(original, id)?.code).toContain('"user": {"name": "Sample name"}, "state": "busy"')
+  expect(transform(original + '// custom', id)).toBeUndefined()
+})

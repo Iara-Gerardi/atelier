@@ -5,7 +5,9 @@ import './workbench.css'
 import 'atelier:styles'
 
 const root = createRoot(document.getElementById('root')!)
-import('./PreviewShell').then(({ default: PreviewShell }) => {
+if (window.parent !== window && location.search === '?atelier-stage') {
+  import('./SnapshotStage').then(({ installStage }) => installStage(root))
+} else import('./PreviewShell').then(({ default: PreviewShell }) => {
   root.render(<StrictMode><PreviewShell /></StrictMode>)
 }).catch(error => {
   console.error(error)
