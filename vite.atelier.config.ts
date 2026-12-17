@@ -191,6 +191,7 @@ export default defineConfig(async (env) => {
       dedupe: ['react', 'react-dom'],
       alias: [
         { find: '/.atelier/main.tsx', replacement: path.join(WORKBENCH_DIR, 'main.tsx') },
+        { find: 'atelier:project', replacement: atelierDir(root) },
         { find: 'atelier:oldframes', replacement: path.join(root, '.atelier/frames') },
         { find: 'atelier:oldscenes', replacement: path.join(root, '.atelier/scenes') },
         { find: 'atelier:frames', replacement: atelier.framesDir },

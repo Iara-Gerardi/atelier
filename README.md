@@ -86,6 +86,10 @@ Then `npx tsc --noEmit -p atelier/tsconfig.json`.
 
 **7. Optional: configure** with `atelier.config.ts` at the project root (see [Configuration](#configuration)).
 
+### Project providers
+
+To supply app context in every frame, export a default React wrapper from `atelier/providers.tsx` (or `src/atelier/providers.tsx`). It receives `children`, `frameName` and `stateKey`. Mirror server actions under `atelier/mocks/` to keep server-only modules out of the preview.
+
 ### Discover an existing app
 
 `atelier init` writes `atelier/generated/graph.json` first. It then discovers three sets of definitions in parallel and saves them in `atelier/generated/init.json`:
