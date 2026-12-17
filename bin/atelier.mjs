@@ -7,6 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const pkgRoot = path.resolve(__dirname, '..')
 
 const COMMANDS = {
+  init: 'atelier-init.ts',
   preview: null,
   scan: 'atelier-scan.ts',
   coverage: 'atelier-coverage.ts',

@@ -176,6 +176,9 @@ export async function generateAtelierText(params: {
   prompt: string
   model?: string
   rootDir?: string
+  maxOutputTokens?: number
+  maxRetries?: number
+  abortSignal?: AbortSignal
 }): Promise<string> {
   const rootDir = params.rootDir ?? process.cwd()
   const config = resolveAiConfig(rootDir)
@@ -185,6 +188,9 @@ export async function generateAtelierText(params: {
   const result = await generateText({
     model: await createProviderModel(config, model),
     prompt: params.prompt,
+    maxOutputTokens: params.maxOutputTokens,
+    maxRetries: params.maxRetries,
+    abortSignal: params.abortSignal,
   })
   return result.text
 }

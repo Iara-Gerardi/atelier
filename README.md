@@ -2,7 +2,7 @@
 
 A dev-only workbench for Next.js apps. Preview components in isolation, switch between their states, and walk whole user flows without running the backend. Frames, scenes and variants are plain TypeScript files, so AI agents can read them as a spec of how the UI should look and behave.
 
-> **Status: MVP.** Not published to npm yet. Feedback, issues and rough edges are welcome. See [Known limitations](#known-limitations).
+> **Status: MVP.** Feedback, issues and rough edges are welcome. See [Known limitations](#known-limitations).
 
 - [Try it in 2 minutes](#try-it-in-2-minutes)
 - [Install in your app](#install-in-your-app)
@@ -31,8 +31,8 @@ Requirements: Node `^20.19` or `>=22.12`, React 19, Next.js 15 (App Router). The
 **1. Install**
 
 ```bash
-npm install -D github:Iara-Gerardi/atelier
-# once published: npm install -D @iaragerardi/atelier
+npm install -D @iaragerardi/atelier
+npx atelier init
 ```
 
 **2. Add scripts** to your `package.json`:
@@ -84,6 +84,20 @@ export default states
 Then `npx tsc --noEmit -p .atelier/tsconfig.json`.
 
 **7. Optional: configure** with `atelier.config.ts` at the project root (see [Configuration](#configuration)).
+
+### Discover an existing app
+
+`atelier init` writes `.atelier/generated/graph.json` first. It then discovers three sets of definitions in parallel and saves them in `.atelier/generated/init.json`:
+
+- **Scenes** group routes connected by observed navigation and identify matching preview frames, where present. Each transition includes the source file and line.
+- **Global variants** list declared axes and propose shared axes with enumerated values and a default.
+- **Frame states** list declared states, code-derived candidates and proposed states with evidence. A project without frames also gets candidate components and screens.
+
+Treat the definitions as a starting point for reviewing and authoring `.scene.tsx`, `variants.ts`, and `.frame.tsx` files. Reuse `atelier gen-frame` and `atelier gen-scene` once you know which components and transitions to preview. Init writes generated reports and preserves authored files. The preview can load frames and scenes once they are authored. Navigation discovery currently uses Next.js file routes, literal React Router paths, and internal links or navigation calls with statically known destinations.
+
+With a configured API key, each analysis with evidence makes one bounded request with no automatic retries. The gateway model defaults to `openai/gpt-5-mini`. Pass `--model <id>` or set `ATELIER_INIT_MODEL` to choose a different discovery model within the provider selected by `atelier setup`. Models receive a sample of graph-derived project evidence, including route paths, symbol names and render conditions. `--static` runs locally without making model requests. Missing credentials or a failed analysis leave the local evidence available. The report shows which workflows used a model and how much evidence they reviewed.
+
+Run `npx atelier init --refresh` to redo discovery for an unchanged graph, or add `--json` to send the report to stdout.
 
 ## Key concepts
 
@@ -193,6 +207,7 @@ export default defineAtelierConfig({
 
 | Command | What it does |
 |---------|--------------|
+| `atelier init` | Build the project graph and discover flows, global variants and frame states. |
 | `atelier preview` | Start the workbench. |
 | `atelier scan` | Build the project graph and report problems. `--ci`: read-only, fails only on errors. `--check`: also fails on drift from your last local scan. `--watch`: rescan on change. |
 | `atelier coverage` | Render frames in a headless browser and record which render branches ran (needs the preview running with `ATELIER_COVERAGE=1`). See [docs/project-graph.md](docs/project-graph.md). |
@@ -215,7 +230,7 @@ These files ship in this repo; when you install Atelier in another project you c
 ## Known limitations
 
 - **Async Server Components cannot render in a frame.** The preview runs in the browser. Frame the presentational component and pass it the data the server component would fetch; the error card says this when it happens.
-- **Installed in another project, scenes have no outcome button and variants are fixed.** The scene-aware `Button` mock and `variants.ts` (with only an `auth` axis) live inside this repo; there is no `atelier init` yet to set them up in your project. Gates and the scene overview still work.
+- **Installed in another project, scenes have no outcome button and variants are fixed.** The scene-aware `Button` mock and the bundled variant registry live inside this repo. Init records definitions for review. Gates and the scene overview still work.
 - **Tailwind CSS v4 is assumed** for your global stylesheet: the preview runs `@tailwindcss/postcss` on CSS. Other setups are untested.
 - **Some AI features use an external service.** `gen-states` review, `catalog` and `scan --review` call TypeSafe's Jev model and need `TYPESAFE_API_KEY`; everything else works without it.
 - **Windows:** clone with `git config core.symlinks true` so `.claude/skills` resolves.
