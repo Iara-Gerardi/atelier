@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { reviewJevQuestions } from '../project-graph/review'
+import { loadProjectEnvKeys } from '../env'
 
 export const decisionEngine = z.enum(['jev', 'gemini', 'off'])
 export type DecisionEngine = z.infer<typeof decisionEngine>
@@ -11,6 +12,7 @@ export async function scoreProposals(root: string, engine: DecisionEngine, conte
     instructions: 'Does proposals[' + index + '] satisfy this criterion based on the supplied evidence? ' + task,
   }]))
   if (engine === 'jev') return reviewJevQuestions(root, input, questions)
+  loadProjectEnvKeys(root, ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'])
   const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
   if (!key) throw new Error('Gemini Decisions requires GEMINI_API_KEY.')
   const response = await fetch('https://generativelanguage.googleapis.com/v1beta/decisions', {
