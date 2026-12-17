@@ -29,7 +29,9 @@ function nextRoute(file: string): string | undefined {
   if (app) {
     const parts = (app[1] ?? '').split('/').filter(Boolean)
     if (parts.some(part => part.startsWith('@') || /^\(\.{1,3}\)/.test(part) || part.startsWith('_'))) return
-    return '/' + parts.filter(part => !part.startsWith('(')).join('/')
+    const segments = parts.filter(part => !part.startsWith('('))
+    if (['[locale]', '[lang]'].includes(segments[0])) segments.shift()
+    return '/' + segments.join('/')
   }
   const page = pagesPage.exec(file)?.[1]
   if (page && !/^(?:api\/|_)/.test(page)) return '/' + page.replace(/(?:^|\/)index$/, '')

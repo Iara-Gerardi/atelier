@@ -124,6 +124,17 @@ test('keeps local results when one model workflow fails', async () => {
   expect(result.states.mode).toBe('ai')
 })
 
+test('resolves locale-independent links under a Next.js locale segment', async () => {
+  const root = await makeProject(false)
+  const { rename } = await import('node:fs/promises')
+  await mkdir(path.join(root, 'app/[locale]'))
+  for (const route of ['shop', 'checkout', 'complete']) {
+    await rename(path.join(root, 'app', route), path.join(root, 'app/[locale]', route))
+  }
+  const result = await runAtelierInit({ rootDir: root, staticOnly: true })
+  expect(result.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(2)
+})
+
 test('generates usable src previews, preserves edits and removes obsolete owned previews', async () => {
   const root = await makeProject(false)
   const { rename, appendFile } = await import('node:fs/promises')

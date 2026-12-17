@@ -34,6 +34,8 @@ export function componentsOf(sf: ts.SourceFile, checker: ts.TypeChecker): Compon
         const propType = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(prop, declaration))
         const options = propType.isUnion() ? propType.types.filter(t => t.isStringLiteral()).map(t => t.value) : []
         const optional = Boolean(prop.flags & ts.SymbolFlags.Optional)
+        const inherited = prop.declarations?.every(item => item.getSourceFile().fileName.includes('/node_modules/'))
+        if (optional && inherited && !['disabled', 'checked', 'required', 'readOnly'].includes(prop.name)) continue
         let value = 'undefined'
         if (options.length) value = JSON.stringify(options[0])
         else if (propType.flags & ts.TypeFlags.BooleanLike) value = 'false'
@@ -42,7 +44,9 @@ export function componentsOf(sf: ts.SourceFile, checker: ts.TypeChecker): Compon
         else if (checker.isArrayType(propType)) value = '[]'
         else if (propType.flags & ts.TypeFlags.NumberLike) value = '1'
         else if (propType.flags & ts.TypeFlags.StringLike || prop.name === 'children') value = JSON.stringify(name + ' ' + prop.name)
-        else if (propType.flags & ts.TypeFlags.Object) value = '{}'
+        else if (propType.isStringLiteral()) value = JSON.stringify(propType.value)
+        else if (propType.isNumberLiteral()) value = String(propType.value)
+        else if (propType.flags & ts.TypeFlags.Object || propType.isIntersection()) value = '{}'
         props.push({ name: prop.name, options, value })
       }
     }
@@ -87,8 +91,9 @@ function frameSource(component: Component, file: string, name: string, source: s
     const props = [...new Map([...base, ...overrides])].map(([key, value]) => JSON.stringify(key) + ': ' + value)
     const args = axes.length ? '{ variants }: { variants: Record<string, string> }' : ''
     const description = frame.proposed.find(item => item.key === key)?.description ?? name + ' · ' + key
+    const attributes = props.length ? ' {...({' + props.join(', ') + '} as unknown as React.ComponentProps<typeof Preview>)}' : ''
     lines.push('  ' + JSON.stringify(key) + ': { description: ' + JSON.stringify(description)
-      + ', render: (' + args + ') => <Preview {...({' + props.join(', ') + '} as React.ComponentProps<typeof Preview>)} /> },')
+      + ', render: (' + args + ') => <Preview' + attributes + ' /> },')
   }
   return { text: [...lines, '}', ''].join('\n'), state: states[0][0] }
 }
