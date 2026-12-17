@@ -8,6 +8,9 @@ describe('buildJevQuestions', () => {
         id: 'loading',
         axis: 'status',
         value: 'loading',
+        component: 'Status',
+        subject: 'prop',
+        path: 'status',
         evidence: [
           {
             kind: 'branch-comparison',
@@ -20,6 +23,9 @@ describe('buildJevQuestions', () => {
         id: 'error',
         axis: 'status',
         value: 'error',
+        component: 'Status',
+        subject: 'prop',
+        path: 'status',
         evidence: [
           {
             kind: 'branch-comparison',
