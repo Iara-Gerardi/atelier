@@ -8,9 +8,10 @@
  * The user-facing config lives at the project root in `atelier.config.ts` and
  * is authored with {@link defineAtelierConfig}. Everything is optional: an
  * empty config resolves to defaults that match the reference layout
- * (`@` → project root, frames under `.atelier/frames`, mocks under
- * `.atelier/mocks`, `app/globals.css`).
+ * (`@` → project root, frames under `atelier/frames`, mocks under
+ * `atelier/mocks`, `app/globals.css`).
  */
+import { atelierDir, readPath, sourceDir } from '../../ai/tools/layout'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
@@ -27,13 +28,13 @@ export interface AtelierUserConfig {
    * Directory (relative to project root) that holds mock files. Any file here
    * that is **not** a `*.frame.tsx` / `*.scene.tsx` mirrors the source module
    * at the same relative path: `<mocksDir>/lib/api.ts` intercepts
-   * `@/lib/api`. Default: `.atelier/mocks`.
+   * `@/lib/api`. Default: `atelier/mocks`.
    */
   mocksDir?: string
   /**
    * Directory (relative to project root) that holds frame files
    * (`*.frame.tsx`). Frames are previews, not mocks, so they live apart from
-   * the mirrored mocks. Default: `.atelier/frames`.
+   * the mirrored mocks. Default: `atelier/frames`.
    */
   framesDir?: string
   /**
@@ -139,13 +140,13 @@ export function resolveConfig(
   root: string,
 ): ResolvedAtelierConfig {
   const cfg = userConfig ?? {}
-  const alias = cfg.alias ?? DEFAULTS.alias
+  const alias = cfg.alias ?? { '@': sourceDir(root) || '.' }
   const resolvedAlias: Record<string, string> = {}
   for (const [prefix, target] of Object.entries(alias)) {
     resolvedAlias[prefix] = path.resolve(root, target)
   }
 
-  const globalCssRel = cfg.globalCss ?? DEFAULTS.globalCss
+  const globalCssRel = cfg.globalCss ?? path.join(sourceDir(root), DEFAULTS.globalCss as string)
   let globalCss: string | null = null
   if (globalCssRel !== false) {
     const abs = path.resolve(root, globalCssRel)
@@ -155,8 +156,8 @@ export function resolveConfig(
   return {
     root,
     alias: resolvedAlias,
-    mocksDir: path.resolve(root, cfg.mocksDir ?? DEFAULTS.mocksDir),
-    framesDir: path.resolve(root, cfg.framesDir ?? DEFAULTS.framesDir),
+    mocksDir: cfg.mocksDir ? path.resolve(root, cfg.mocksDir) : readPath(root, 'mocks'),
+    framesDir: cfg.framesDir ? path.resolve(root, cfg.framesDir) : path.join(atelierDir(root), 'frames'),
     scanOnChange: process.env.ATELIER_SCAN === '0' ? false : cfg.scanOnChange ?? DEFAULTS.scanOnChange,
     globalCss,
     port: cfg.port ?? DEFAULTS.port,

@@ -33,9 +33,10 @@ Requirements: Node `^20.19` or `>=22.12`, React 19, Next.js 15 (App Router). The
 ```bash
 npm install -D @iaragerardi/atelier
 npx atelier init
+npx atelier preview
 ```
 
-**2. Add scripts** to your `package.json`:
+**2. Optional: add scripts** to your `package.json`:
 
 ```json
 {
@@ -46,7 +47,7 @@ npx atelier init
 }
 ```
 
-**3. Write your first frame** at `.atelier/frames/Greeting.frame.tsx`:
+**3. Optional: add a custom frame** at `atelier/frames/Greeting.frame.tsx`:
 
 ```tsx
 import { Greeting } from '@/components/Greeting'
@@ -67,11 +68,11 @@ export default states
 **5. Ignore generated output** in `.gitignore`:
 
 ```
-/.atelier/generated/
-/.atelier/coverage/
+/atelier/generated/
+/atelier/coverage/
 ```
 
-**6. Optional: type-check frames.** TypeScript skips dot-folders, so `.atelier/` is not checked by your root `tsconfig.json`. Add `.atelier/tsconfig.json`; the preview fills in `paths` for every mock each time it starts, so types resolve exactly like the preview:
+**6. Optional: type-check frames.** TypeScript skips dot-folders, so `atelier/` is not checked by your root `tsconfig.json`. Add `atelier/tsconfig.json`; the preview fills in `paths` for every mock each time it starts, so types resolve exactly like the preview:
 
 ```json
 {
@@ -81,21 +82,25 @@ export default states
 }
 ```
 
-Then `npx tsc --noEmit -p .atelier/tsconfig.json`.
+Then `npx tsc --noEmit -p atelier/tsconfig.json`.
 
 **7. Optional: configure** with `atelier.config.ts` at the project root (see [Configuration](#configuration)).
 
 ### Discover an existing app
 
-`atelier init` writes `.atelier/generated/graph.json` first. It then discovers three sets of definitions in parallel and saves them in `.atelier/generated/init.json`:
+`atelier init` writes `atelier/generated/graph.json` first. It then discovers three sets of definitions in parallel and saves them in `atelier/generated/init.json`:
 
 - **Scenes** group routes connected by observed navigation and identify matching preview frames, where present. Each transition includes the source file and line.
 - **Global variants** list declared axes and propose shared axes with enumerated values and a default.
 - **Frame states** list declared states, code-derived candidates and proposed states with evidence. A project without frames also gets candidate components and screens.
 
-Treat the definitions as a starting point for reviewing and authoring `.scene.tsx`, `variants.ts`, and `.frame.tsx` files. Reuse `atelier gen-frame` and `atelier gen-scene` once you know which components and transitions to preview. Init writes generated reports and preserves authored files. The preview can load frames and scenes once they are authored. Navigation discovery currently uses Next.js file routes, literal React Router paths, and internal links or navigation calls with statically known destinations.
+Init creates previews directly in `atelier/frames/auto/` and `atelier/scenes/auto/`, plus a variant registry when needed. Projects with `src/app` or `src/components` use `src/atelier/`. Earlier `.atelier/` frames and scenes are still loaded. Run `npx atelier preview` to explore them. Reruns refresh generated files and preserve edited previews.
+
+Automatic frames use exported synchronous components, sample props and enum or boolean controls. Global axes bind to matching enum props. State changes that require live data, context providers or custom interactions may need mocks. The report lists skipped screens and flows. Navigation discovery currently uses Next.js file routes, literal React Router paths, and internal links or navigation calls with statically known destinations.
 
 With a configured API key, each analysis with evidence makes one bounded request with no automatic retries. The gateway model defaults to `openai/gpt-5-mini`. Pass `--model <id>` or set `ATELIER_INIT_MODEL` to choose a different discovery model within the provider selected by `atelier setup`. Models receive a sample of graph-derived project evidence, including route paths, symbol names and render conditions. `--static` runs locally without making model requests. Missing credentials or a failed analysis leave the local evidence available. The report shows which workflows used a model and how much evidence they reviewed.
+
+For optional inline decision scoring, use `--decisions jev` with `TYPESAFE_API_KEY` or `--decisions gemini` with `GEMINI_API_KEY`. Each active workflow sends its validated proposals and supporting evidence to the selected service in one batch. Proposals below 0.7 are dropped. Observed transitions and local prop cases remain available. Scoring defaults to off and requires a configured generator. Use `--static` to keep everything local.
 
 Run `npx atelier init --refresh` to redo discovery for an unchanged graph, or add `--json` to send the report to stdout.
 
@@ -103,11 +108,11 @@ Run `npx atelier init --refresh` to redo discovery for an unchanged graph, or ad
 
 | Concept | What it is | Lives in |
 |---------|-----------|----------|
-| **Frame** | One component previewed in isolation, with a named set of states. | `.atelier/frames/<Name>.frame.tsx` |
+| **Frame** | One component previewed in isolation, with a named set of states. | `atelier/frames/<Name>.frame.tsx` |
 | **State** | One meaningful render of a frame: `loading`, `error`, `empty`, `success`… Each is a `render()` function. | the frame's default export |
-| **Mock** | A browser-safe replacement for a module the component imports (server actions, data hooks). Same path, same exports. | `.atelier/mocks/<same path as the import>` |
-| **Variant** | A global axis the whole app reacts to, such as auth role or locale. Layered on top of frames and scenes. | `.atelier/variants.ts` |
-| **Scene** | A user flow: nodes that point at `(frame, state)`, connected by outcomes. | `.atelier/scenes/<Name>.scene.tsx` |
+| **Mock** | A browser-safe replacement for a module the component imports (server actions, data hooks). Same path, same exports. | `atelier/mocks/<same path as the import>` |
+| **Variant** | A global axis the whole app reacts to, such as auth role or locale. Layered on top of frames and scenes. | `atelier/variants.ts` |
+| **Scene** | A user flow: nodes that point at `(frame, state)`, connected by outcomes. | `atelier/scenes/<Name>.scene.tsx` |
 | **Feature contract** | A short note naming a feature's goal and entry points; the scan derives which frames it uses. | `features/<slug>/index.md` |
 
 ### Frames and states
@@ -116,7 +121,7 @@ A frame file exports `meta` (name, category, optional tags and variants) and a d
 
 ### Mocks
 
-Atelier aliases every file under `.atelier/mocks/` over the real module at the same path: `.atelier/mocks/actions/user.ts` replaces `@/actions/user` everywhere in the preview. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`) get built-in shims.
+Atelier aliases every file under `atelier/mocks/` over the real module at the same path: `atelier/mocks/actions/user.ts` replaces `@/actions/user` everywhere in the preview. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`) get built-in shims.
 
 ### Variants, and how they differ from states
 
@@ -161,7 +166,7 @@ const scene: SceneDef = {
 Mock only what a framed component imports, keep the real function's name and signature, and import types from a `*.types.ts` file rather than from the real module:
 
 ```ts
-// .atelier/mocks/actions/product.ts  →  replaces @/actions/product
+// atelier/mocks/actions/product.ts  →  replaces @/actions/product
 import type { Product } from '@/actions/product.types'
 
 export const meta = { states: ['success', 'empty', 'error'] as const }
@@ -195,8 +200,8 @@ export default defineAtelierConfig({
 | Option | Default | Purpose |
 |--------|---------|---------|
 | `alias` | `{ '@': '.' }` | Import aliases; mirror your `tsconfig` `paths`. |
-| `framesDir` | `.atelier/frames` | Where frames live. |
-| `mocksDir` | `.atelier/mocks` | Where mocks live. |
+| `framesDir` | `atelier/frames` | Where frames live. |
+| `mocksDir` | `atelier/mocks` | Where mocks live. |
 | `globalCss` | `app/globals.css` | Your global stylesheet, loaded into every frame. `false` to skip. |
 | `port` | `5173` | Preview port. |
 | `nextShims` | `true` | Shims for `next/navigation`, `next/link`, `next/image`, `next/headers`. |
@@ -214,7 +219,7 @@ export default defineAtelierConfig({
 | `atelier gen-frame` · `gen-scene` | Generate a frame or scene with an LLM; falls back to a template without an API key. |
 | `atelier gen-states` | List a component's candidate states from its source code. See [docs/state-manifests.md](docs/state-manifests.md). |
 | `atelier catalog` | Propose initial feature contracts for an app with none. |
-| `atelier setup` | Choose the AI provider and model for the generators (writes `.atelier/ai.config.json`). |
+| `atelier setup` | Choose the AI provider and model for the generators (writes `atelier/ai.config.json`). |
 | `atelier mcp` | Start the MCP server for coding agents. |
 
 ## AI agents and MCP
@@ -230,7 +235,7 @@ These files ship in this repo; when you install Atelier in another project you c
 ## Known limitations
 
 - **Async Server Components cannot render in a frame.** The preview runs in the browser. Frame the presentational component and pass it the data the server component would fetch; the error card says this when it happens.
-- **Installed in another project, scenes have no outcome button and variants are fixed.** The scene-aware `Button` mock and the bundled variant registry live inside this repo. Init records definitions for review. Gates and the scene overview still work.
+- **Custom interactions** can require project-specific mocks. Automatic scenes support matching internal navigation.
 - **Tailwind CSS v4 is assumed** for your global stylesheet: the preview runs `@tailwindcss/postcss` on CSS. Other setups are untested.
 - **Some AI features use an external service.** `gen-states` review, `catalog` and `scan --review` call TypeSafe's Jev model and need `TYPESAFE_API_KEY`; everything else works without it.
 - **Windows:** clone with `git config core.symlinks true` so `.claude/skills` resolves.

@@ -1,3 +1,4 @@
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
 import { scanProject } from './scan'
@@ -113,7 +114,7 @@ export async function runFrameCoverage(options: { rootDir?: string; url: string;
       receipt.status = 'failed'
       receipt.errors.push('Dependencies changed during capture. Re-run against the current source.')
     }
-    await writeJson(path.join(root, '.atelier/coverage', `${receipt.id}.json`), receipt)
+    await writeJson(path.join(atelierDir(root), 'coverage', `${receipt.id}.json`), receipt)
   }
   return receipts
 }

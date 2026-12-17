@@ -1,3 +1,4 @@
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { mkdir, open, unlink, writeFile } from 'node:fs/promises'
 import { stringify } from 'yaml'
@@ -53,7 +54,7 @@ export async function bootstrapCatalog(options: { rootDir?: string; write?: bool
   if (options.write) {
     if (reviews.some(review => !review.accepted)) throw new Error(`Catalog needs revision before writing: ${reviews.filter(review => !review.accepted).map(review => `${review.slug}=${review.probability}`).join(', ')}`)
     if (scanProject(root).fingerprint !== graph.fingerprint) throw new Error('Source changed during catalog discovery. Re-run before writing.')
-    const directory = path.join(root, '.atelier/generated')
+    const directory = path.join(atelierDir(root), 'generated')
     await mkdir(directory, { recursive: true })
     const lockPath = path.join(directory, 'catalog.lock')
     const lock = await open(lockPath, 'wx')

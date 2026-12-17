@@ -1,3 +1,6 @@
+import { decisionEngine, type DecisionEngine } from './decisions'
+import { componentsOf, writePreviews } from './previews'
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { ensureApiKeyPresent, resolveAiConfig } from '../provider'
 import { readJson, runProjectScan, writeJson } from '../project-graph/run'
@@ -5,7 +8,7 @@ import { readSources, sourceFingerprint } from '../project-graph/source'
 import { collectInitEvidence } from './evidence'
 import { defineFrameStates, defineScenes, defineVariants } from './workflows'
 
-export const initOutput = '.atelier/generated/init.json'
+export const initOutput = 'atelier/generated/init.json'
 
 const lowCostModels: Readonly<Record<string, string>> = {
   gateway: 'openai/gpt-5-mini',
@@ -14,7 +17,10 @@ const lowCostModels: Readonly<Record<string, string>> = {
   google: 'gemini-2.5-flash-lite',
 }
 
-type InitResult = {
+export type InitResult = {
+  previews?: Awaited<ReturnType<typeof writePreviews>>
+  decisions: DecisionEngine
+  inputFingerprint: string
   schemaVersion: 1
   fingerprint: string
   provider: string | null
@@ -29,13 +35,30 @@ export async function runAtelierInit(options: {
   rootDir?: string
   model?: string
   staticOnly?: boolean
+  decisions?: string
   refresh?: boolean
   progress?: (message: string) => void
 } = {}): Promise<InitResult> {
   const root = path.resolve(options.rootDir ?? process.cwd())
-  const { graph } = await runProjectScan({ rootDir: root })
+  const output = path.join(atelierDir(root), 'generated/init.json')
+  const components = new Map<string, ReturnType<typeof componentsOf>>()
+  const { graph } = await runProjectScan({
+    rootDir: root, skipPreviews: true,
+    inspect(sf, checker, file) {
+      if (/\.[jt]sx$/.test(file) && !/^(?:src\/)?\.?atelier\//.test(file)) components.set(file, componentsOf(sf, checker))
+    },
+  })
+  async function finish(result: InitResult) {
+    if (sourceFingerprint(readSources(root, true), graph.extractorVersion) !== graph.fingerprint) {
+      throw new Error('Source changed during init. Run atelier init again.')
+    }
+    result.previews = await writePreviews(root, result, components)
+    const final = await runProjectScan({ rootDir: root })
+    result.fingerprint = final.graph.fingerprint
+    await writeJson(output, result)
+    return result
+  }
   options.progress?.(`Project graph written (${graph.nodes.length} nodes, ${graph.edges.length} edges).`)
-  const output = path.join(root, initOutput)
 
   let provider: string | null = null
   let model: string | null = null
@@ -52,31 +75,32 @@ export async function runAtelierInit(options: {
     }
   }
 
+  const decisions = decisionEngine.parse(options.staticOnly ? 'off' : options.decisions ?? process.env.ATELIER_DECISIONS ?? 'off')
+  let cached: InitResult | undefined
   if (!options.refresh) {
     const previous = await readJson<InitResult>(output).catch(error => {
       if (error instanceof SyntaxError) return undefined
       throw error
     })
-    if (previous?.schemaVersion === 1 && previous.fingerprint === graph.fingerprint
-      && previous.provider === provider && previous.model === model && previous.analysisNotice === analysisNotice
-      && [previous.scenes, previous.variants, previous.states].every(workflow => workflow && workflow.mode !== 'fallback')) {
+    if (previous?.schemaVersion === 1 && previous.inputFingerprint === graph.fingerprint
+      && previous.decisions === decisions && previous.provider === provider && previous.model === model && previous.analysisNotice === analysisNotice
+      && previous.previews && previous.scenes && previous.variants && previous.states) {
+      cached = previous
+    }
+    if (cached && [cached.scenes, cached.variants, cached.states].every(workflow => workflow.mode !== 'fallback')) {
       options.progress?.('Reusing discovery for this graph and model. Pass --refresh to run it again.')
-      return previous
+      return finish(cached)
     }
   }
 
   const evidence = collectInitEvidence(root, graph)
-  const request = model ? { rootDir: root, model } : undefined
+  const request = model ? { rootDir: root, model, decisions } : undefined
   options.progress?.(analysisNotice ?? (request ? `Analyzing scenes, variants and states in parallel with ${model}.` : 'Analyzing scenes, variants and states locally.'))
   const [scenes, variants, states] = await Promise.all([
-    defineScenes(evidence, request),
-    defineVariants(evidence, request),
-    defineFrameStates(evidence, request),
+    cached && cached.scenes.mode !== 'fallback' ? cached.scenes : defineScenes(evidence, request),
+    cached && cached.variants.mode !== 'fallback' ? cached.variants : defineVariants(evidence, request),
+    cached && cached.states.mode !== 'fallback' ? cached.states : defineFrameStates(evidence, request),
   ])
-  if (sourceFingerprint(readSources(root), graph.extractorVersion) !== graph.fingerprint) {
-    throw new Error('Source changed during init. Run atelier init again to refresh its discovery.')
-  }
-  const result: InitResult = { schemaVersion: 1, fingerprint: graph.fingerprint, provider, model, analysisNotice, scenes, variants, states }
-  await writeJson(output, result)
-  return result
+  return finish({ schemaVersion: 1, inputFingerprint: graph.fingerprint, fingerprint: graph.fingerprint,
+    decisions, provider, model, analysisNotice, scenes, variants, states })
 }

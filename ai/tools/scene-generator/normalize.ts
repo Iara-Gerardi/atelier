@@ -2,7 +2,7 @@ import { escapeRegExp, unwrapFence } from '../frame-generator/shared'
 import type { FrameCatalogEntry } from './infer'
 
 const TYPE_IMPORT_LINE =
-  "import type { SceneDef, SceneMeta } from '@/.atelier/registry/types'"
+  "import type { SceneDef, SceneMeta } from '@iaragerardi/atelier/types'"
 const META_EXPORT_PATTERN = /export const meta\s*(?::\s*SceneMeta)?\s*=\s*\{/
 
 interface NormalizeSceneParams {

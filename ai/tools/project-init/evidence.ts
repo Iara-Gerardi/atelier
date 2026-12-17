@@ -21,7 +21,7 @@ interface Navigation {
 const appPage = /^(?:src\/)?app\/(?:(.+)\/)?page\.[jt]sx?$/
 const pagesPage = /^(?:src\/)?pages\/(.+)\.[jt]sx?$/
 const globalSignal = /\b(?:use(?:Theme|Locale|Language|Translations?|Session|Auth|Role|Permissions?|FeatureFlag|Flags)|get(?:Session|Locale|ServerSession)|(?:Theme|Locale|Auth|Session|Flag|FeatureFlag)Provider|auth|locale|language|theme|role|featureFlags?)\b/i
-const excludedAppPath = /^(?:\.atelier\/|(?:__tests__|tests|fixtures)\/)|(?:^|\/)(?:__tests__|__fixtures__)(?:\/|$)/
+const excludedAppPath = /^(?:(?:src\/)?\.?atelier\/|(?:__tests__|tests|fixtures)\/)|(?:^|\/)(?:__tests__|__fixtures__)(?:\/|$)/
 const secretPath = /(?:^|\/)(?:secrets?|credentials?)(?:[./_-]|$)/i
 
 function nextRoute(file: string): string | undefined {
@@ -70,6 +70,7 @@ export function collectInitEvidence(root: string, graph: ProjectGraph) {
         for (const prop of node.attributes.properties) {
           if (!ts.isJsxAttribute(prop) || !prop.initializer) continue
           const name = prop.name.getText(ast)
+          if (!['Link', 'NavLink', 'a', 'Route'].includes(tag)) continue
           if (name !== 'href' && name !== 'to' && (name !== 'path' || tag !== 'Route')) continue
           const value = ts.isJsxExpression(prop.initializer) ? prop.initializer.expression : prop.initializer
           const route = routeLiteral(stringValue(value))
@@ -106,6 +107,13 @@ export function collectInitEvidence(root: string, graph: ProjectGraph) {
       evidence: state.evidence.map(({ line, kind }) => ({ file, line, kind })),
     }))] as const
   }))
+  for (const [file, candidates] of statesBySource) {
+    for (const candidate of candidates) {
+      if (globalSignal.test(candidate.axis)) signals.push({
+        file, line: candidate.evidence[0].line, expression: candidate.axis + '=' + candidate.value,
+      })
+    }
+  }
   const branchEvidence = new Map<string, { id: string; line: number; condition: string }[]>()
   for (const branch of graph.branches) {
     const condition = branch.expression.replace(/(['"`])[^\n]{60,}?\1/g, '<literal>').slice(0, 140)
@@ -138,6 +146,13 @@ export function collectInitEvidence(root: string, graph: ProjectGraph) {
   const routesByPath = new Map(uniqueRoutes.map(route => [route.route, route]))
   const navigation: Navigation[] = []
   const screenFiles = new Set(screenRoutes.map(screen => screen.file))
+  const routeOwners = new Map<string, string[]>()
+  for (const node of graph.nodes) {
+    if (!screenFiles.has(node.file)) continue
+    const ids = routeOwners.get(node.file) ?? []
+    ids.push(node.id)
+    routeOwners.set(node.file, ids)
+  }
   const runtimeEdges = new Set(['contains', 'renders', 'calls', 'uses', 'references'])
   const reachableByFile = new Map<string, Set<string>>()
   const screens = uniqueRoutes.map(screen => {
@@ -145,11 +160,12 @@ export function collectInitEvidence(root: string, graph: ProjectGraph) {
     if (!reachable) {
       reachable = new Set([...walkGraph(graph, [fileId(screen.file)], {
         kinds: runtimeEdges,
-        exclude: new Set([...screenFiles].filter(file => file !== screen.file).map(fileId)),
+        exclude: new Set([...screenFiles].filter(file => file !== screen.file).flatMap(file => routeOwners.get(file) ?? [])),
       }).keys()].flatMap(id => nodes.get(id)?.file ?? []))
       reachableByFile.set(screen.file, reachable)
     }
-    for (const file of reachable) {
+    const ambiguous = screenRoutes.filter(route => route.file === screen.file).length > 1
+    for (const file of ambiguous ? [] : reachable) {
       for (const link of literalLinks.get(file) ?? []) {
         const target = routesByPath.get(link.route)
         if (target && target.route !== screen.route) {

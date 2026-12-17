@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { atelierDir } from '../ai/tools/layout'
 import path from 'node:path'
 
 interface SetupArgs {
@@ -99,11 +100,11 @@ async function main(): Promise<void> {
   }
 
   const rootDir = process.cwd()
-  const configDir = path.resolve(rootDir, '.atelier')
+  const configDir = atelierDir(rootDir)
   const configPath = path.resolve(configDir, 'ai.config.json')
 
   if (existsSync(configPath) && !args.force) {
-    console.error(`.atelier/ai.config.json already exists. Re-run with --force to overwrite.`)
+    console.error(`${path.relative(rootDir, configPath)} already exists. Re-run with --force to overwrite.`)
     process.exitCode = 1
     return
   }
@@ -111,7 +112,7 @@ async function main(): Promise<void> {
   await mkdir(configDir, { recursive: true })
   await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8')
 
-  console.log(`Wrote .atelier/ai.config.json:`)
+  console.log(`Wrote ${path.relative(rootDir, configPath)}:`)
   console.log(JSON.stringify(config, null, 2))
   console.log('')
   console.log(`Next steps:`)

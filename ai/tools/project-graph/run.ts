@@ -1,3 +1,4 @@
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { mkdir, readFile, rename, writeFile, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -21,11 +22,11 @@ export async function writeJson(file: string, value: unknown): Promise<void> {
   finally { await unlink(temporary).catch(() => {}) }
 }
 
-export async function runProjectScan(options: { rootDir?: string; check?: boolean; review?: boolean; reviewModel?: string } = {}) {
+export async function runProjectScan(options: { rootDir?: string; skipPreviews?: boolean; inspect?: Parameters<typeof scanProject>[2]; check?: boolean; review?: boolean; reviewModel?: string } = {}) {
   const root = path.resolve(options.rootDir ?? process.cwd())
-  const graphPath = path.join(root, '.atelier/generated/graph.json')
+  const graphPath = path.join(atelierDir(root), 'generated/graph.json')
   const previous = await readJson<ProjectGraph>(graphPath)
-  const graph = scanProject(root)
+  const graph = scanProject(root, options.skipPreviews, options.inspect)
   const report = impactReport(graph, previous)
   const { coverageFindings } = await import('./coverage')
   report.findings.push(...await coverageFindings(root, graph))
@@ -34,10 +35,10 @@ export async function runProjectScan(options: { rootDir?: string; check?: boolea
     report.findings.push(...await reviewAffectedStates(root, graph, { write: !options.check, model: options.reviewModel }))
   }
   if (!options.check) {
-    if (sourceFingerprint(readSources(root), graph.extractorVersion) !== graph.fingerprint) throw new Error('Source changed during scan. Retry against the current files; no new baseline was written.')
+    if (sourceFingerprint(readSources(root, options.skipPreviews), graph.extractorVersion) !== graph.fingerprint) throw new Error('Source changed during scan. Retry against the current files; no new baseline was written.')
     await writeJson(graphPath, graph)
-    await writeJson(path.join(root, '.atelier/generated/report.json'), report)
-    await writeJson(path.join(root, '.atelier/generated/features.json'), graph.features.map(feature => ({ ...feature, frames: graph.usages.filter(use => use.feature === feature.slug) })))
+    await writeJson(path.join(atelierDir(root), 'generated/report.json'), report)
+    await writeJson(path.join(atelierDir(root), 'generated/features.json'), graph.features.map(feature => ({ ...feature, frames: graph.usages.filter(use => use.feature === feature.slug) })))
   }
   return { graph, report, drift: !previous || previous.fingerprint !== graph.fingerprint }
 }

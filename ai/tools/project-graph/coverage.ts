@@ -1,3 +1,4 @@
+import { readPath } from '../layout'
 import path from 'node:path'
 import { readdir } from 'node:fs/promises'
 import { z } from 'zod'
@@ -41,7 +42,7 @@ export interface CoverageReceipt {
 }
 
 export async function readCoverage(root: string): Promise<CoverageReceipt[]> {
-  const directory = path.join(root, '.atelier/coverage')
+  const directory = readPath(root, 'coverage')
   let files: string[]
   try { files = await readdir(directory) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
   const receipts: CoverageReceipt[] = []

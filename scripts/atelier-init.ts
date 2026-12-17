@@ -1,21 +1,23 @@
 import { parseArgs } from 'node:util'
-import { initOutput, runAtelierInit } from '../ai/tools/project-init/run'
+import path from 'node:path'
+import { atelierDir } from '../ai/tools/layout'
+import { runAtelierInit } from '../ai/tools/project-init/run'
 
 async function main() {
   const { values } = parseArgs({ options: {
-    root: { type: 'string' }, model: { type: 'string' },
+    decisions: { type: 'string' }, root: { type: 'string' }, model: { type: 'string' },
     static: { type: 'boolean' }, refresh: { type: 'boolean' },
     json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } })
   if (values.help) {
-    console.log('Usage: atelier init [--root <directory>] [--model <id> | --static] [--refresh] [--json]')
+    console.log('Usage: atelier init [--root <directory>] [--model <id> | --static] [--decisions jev|gemini|off] [--refresh] [--json]')
     console.log('Write the project graph and discover scenes, global variants and frame states.')
     return
   }
   if (values.static && values.model !== undefined) throw new Error('Choose --static or --model.')
   if (values.model !== undefined && !values.model.trim()) throw new Error('--model requires a model ID.')
   const discovery = await runAtelierInit({
-    rootDir: values.root, model: values.model, staticOnly: values.static, refresh: values.refresh,
+    decisions: values.decisions, rootDir: values.root, model: values.model, staticOnly: values.static, refresh: values.refresh,
     progress: message => console.error(`[atelier init] ${message}`),
   })
   for (const [name, workflow] of Object.entries({ scenes: discovery.scenes, variants: discovery.variants, states: discovery.states })) {
@@ -26,7 +28,9 @@ async function main() {
     return
   }
   console.log(`Found ${discovery.scenes.definitions.length} flows, ${Object.keys(discovery.variants.declared).length} declared and ${discovery.variants.definitions.length} proposed global variants, and ${discovery.states.definitions.length} frames or frame candidates.`)
-  console.log(`Discovery: ${initOutput}`)
+  const directory = atelierDir(values.root ?? process.cwd())
+  console.log('Previews and discovery written under ' + directory)
+  if (discovery.previews?.skipped.length) console.warn('Skipped:', discovery.previews.skipped.join(', '))
 }
 
 main().catch(error => {

@@ -36,7 +36,7 @@ export function impactReport(graph: ProjectGraph, previous?: ProjectGraph): Scan
     schemaVersion: 1, fingerprint: graph.fingerprint, changedFiles, affectedNodes: [...affected].sort(),
     recheck: {
       frames: select('frame'), scenes: select('scene'), variants: select('variant'), features: select('feature'),
-      mocks: [...affectedFiles].filter(file => file.startsWith('.atelier/mocks/') && !file.endsWith('.frame.tsx')).sort(),
+      mocks: [...affectedFiles].filter(file => /^(?:src\/)?\.?atelier\/mocks\//.test(file) && !file.endsWith('.frame.tsx')).sort(),
       actions: [...affectedFiles].filter(file => /^(?:src\/)?actions\//.test(file)).sort(),
     },
     findings: [...graph.findings],

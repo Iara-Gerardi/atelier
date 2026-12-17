@@ -40,7 +40,7 @@ export function buildScenePrompt(input: BuildScenePromptInput): string {
     'Intra-frame state changes are handled by the StateBar, never as outcomes.',
     '',
     'Hard requirements:',
-    "- Import types exactly as: import type { SceneDef, SceneMeta } from '@/.atelier/registry/types'",
+    "- Import types exactly as: import type { SceneDef, SceneMeta } from '@iaragerardi/atelier/types'",
     `- Export typed meta: export const meta: SceneMeta = { name: '${input.name}', category: '${input.category}', tags: ${JSON.stringify(input.tags)} }`,
     '- Declare typed scene: const scene: SceneDef = { initial, nodes }',
     `- scene.initial must be a key in scene.nodes and the initial node must use frame '${input.entryFrame}'${input.entryState ? ` and state '${input.entryState}'` : ''}.`,

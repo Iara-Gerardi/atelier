@@ -39,7 +39,7 @@ export async function runGenerateScene(
 
   const catalog = await buildFrameCatalog(rootDir)
   if (catalog.length === 0) {
-    throw new Error('No frames found under .atelier/frames/. Create frames before generating a scene.')
+    throw new Error('No frames found under atelier/frames/. Create frames before generating a scene.')
   }
   assertEntryFrame(catalog, input.entryFrame, input.entryState)
   const variants = await readVariantRegistry(rootDir)

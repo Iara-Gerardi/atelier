@@ -14,8 +14,8 @@ describe('atelier config', () => {
 
   it('resolves defaults relative to the root', () => {
     const resolved = resolveConfig({}, '/repo')
-    expect(resolved.framesDir).toBe('/repo/.atelier/frames')
-    expect(resolved.mocksDir).toBe('/repo/.atelier/mocks')
+    expect(resolved.framesDir).toBe('/repo/atelier/frames')
+    expect(resolved.mocksDir).toBe('/repo/atelier/mocks')
     expect(resolved.port).toBe(5173)
   })
 })

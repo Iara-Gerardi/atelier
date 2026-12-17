@@ -30,9 +30,9 @@ export function walkGraph(graph: Pick<ProjectGraph, 'edges'>, initial: string[],
   return paths
 }
 
-export function scanProject(rootDir = process.cwd()): ProjectGraph {
+export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspect?: (sf: ts.SourceFile, checker: ts.TypeChecker, file: string) => void): ProjectGraph {
   const root = path.resolve(rootDir)
-  const sources = readSources(root)
+  const sources = readSources(root, skipPreviews)
   const files = Object.fromEntries(Object.entries(sources).map(([file, text]) => [file, hash(text)]))
   const catalog = readFeatures(sources)
   const findings: Finding[] = [...catalog.findings]
@@ -90,6 +90,7 @@ export function scanProject(rootDir = process.cwd()): ProjectGraph {
       }
       ts.forEachChild(node, child => register(child, owner, nextScope))
     }
+    inspect?.(sf, checker, file)
     register(sf, fileId(file), '')
   }
 
@@ -129,7 +130,7 @@ export function scanProject(rootDir = process.cwd()): ProjectGraph {
         const target = symbolTarget(node.tagName)
         if (target) {
           addEdge(owner, target, 'renders', file, lineOf(node))
-          if (file.endsWith('.frame.tsx') && !nodes.get(target)!.file.startsWith('.atelier/')) {
+          if (file.endsWith('.frame.tsx') && !/^(?:src\/)?\.?atelier\//.test(nodes.get(target)!.file)) {
             const components = frameComponents.get(file) ?? new Set<string>()
             components.add(target)
             frameComponents.set(file, components)
@@ -152,8 +153,7 @@ export function scanProject(rootDir = process.cwd()): ProjectGraph {
   }
 
   const variants: ProjectGraph['variants'] = {}
-  const variantFile = sourceFiles.find(sf => relative(sf) === '.atelier/variants.ts')
-  if (variantFile) {
+  for (const variantFile of sourceFiles.filter(sf => /^(?:src\/)?\.?atelier\/variants\.ts$/.test(relative(sf)))) {
     const entries = objectEntries(namedValue(variantFile, 'variantAxes'))
     if (!entries) warn('dynamic-variants', relative(variantFile), 'variantAxes must be a static object for validation.')
     for (const [name, value] of entries ?? []) {
@@ -247,8 +247,8 @@ export function scanProject(rootDir = process.cwd()): ProjectGraph {
   }
 
   // Mirror aliases are dependencies even when only the real implementation is imported.
-  for (const file of sourcePaths.filter(f => f.startsWith('.atelier/mocks/') && !f.endsWith('.frame.tsx'))) {
-    const target = file.slice('.atelier/mocks/'.length)
+  for (const file of sourcePaths.filter(f => /^(?:src\/)?\.?atelier\/mocks\//.test(f) && !f.endsWith('.frame.tsx'))) {
+    const target = file.replace(/\.?atelier\/mocks\//, '')
     if (files[target]) {
       addEdge(fileId(file), fileId(target), 'mocks', file)
       const real = program.getSourceFile(path.join(root, target))!

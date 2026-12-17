@@ -1,3 +1,4 @@
+import { atelierDir, sourceDir } from '../layout'
 import path from 'node:path'
 
 export function toPosix(value: string): string {
@@ -19,7 +20,7 @@ function ensureInside(parentDir: string, candidatePath: string, label: string): 
 
 export function resolveComponentPath(rootDir: string, componentPath: string): string {
   const projectRoot = path.resolve(rootDir)
-  const componentsRoot = path.resolve(projectRoot, 'components')
+  const componentsRoot = path.resolve(projectRoot, sourceDir(rootDir), 'components')
   const absolute = path.resolve(projectRoot, componentPath)
 
   ensureInside(componentsRoot, absolute, 'componentPath')
@@ -33,7 +34,7 @@ export function resolveComponentPath(rootDir: string, componentPath: string): st
 }
 
 export function makeComponentImportPath(rootDir: string, componentAbsolutePath: string): string {
-  const relativeToComponents = path.relative(path.resolve(rootDir, 'components'), componentAbsolutePath)
+  const relativeToComponents = path.relative(path.resolve(rootDir, sourceDir(rootDir), 'components'), componentAbsolutePath)
   const noExt = stripExtension(toPosix(relativeToComponents))
   return `@/components/${noExt}`
 }
@@ -44,7 +45,7 @@ export function resolveOutputPath(
   outputPath?: string
 ): string {
   const projectRoot = path.resolve(rootDir)
-  const framesRoot = path.resolve(projectRoot, '.atelier', 'frames')
+  const framesRoot = path.join(atelierDir(projectRoot), 'frames')
   const fallback = path.resolve(framesRoot, `${componentName}.frame.tsx`)
   const resolved = outputPath ? path.resolve(projectRoot, outputPath) : fallback
 

@@ -25,7 +25,7 @@ async function main() {
         console.log(`Atelier: ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.features.length} features, ${graph.usages.length} frame usages.`)
         console.log(`${report.changedFiles.length} changed files; recheck ${report.recheck.frames.length} frames, ${report.recheck.scenes.length} scenes, ${report.recheck.mocks.length} mocks.`)
         for (const finding of report.findings.filter(finding => finding.severity !== 'info')) console.log(`[${finding.severity}] ${finding.code} ${finding.file}: ${finding.message}`)
-        console.log('Full graph and evidence: .atelier/generated/{graph,features,report}.json')
+        console.log('Full graph and evidence: atelier/generated/{graph,features,report}.json')
       }
       const errors = report.findings.some(finding => finding.severity === 'error')
       if (values.ci) process.exitCode = errors ? 1 : 0

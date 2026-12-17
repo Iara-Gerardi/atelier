@@ -14,7 +14,7 @@ export const generateSceneInputSchema = z.object({
   entryFrame: z
     .string()
     .min(1)
-    .describe('Frame name of the initial node (must exist in .atelier/frames/).'),
+    .describe('Frame name of the initial node (must exist in atelier/frames/).'),
   entryState: z
     .string()
     .default('')
@@ -28,12 +28,12 @@ export const generateSceneInputSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe('Optional output path; defaults to .atelier/scenes/<Name>.scene.tsx.'),
+    .describe('Optional output path; defaults to atelier/scenes/<Name>.scene.tsx.'),
   model: z
     .string()
     .min(1)
     .optional()
-    .describe('Optional model id; defaults to the provider model from .atelier/ai.config.json.'),
+    .describe('Optional model id; defaults to the provider model from atelier/ai.config.json.'),
 })
 
 export type GenerateSceneInput = z.input<typeof generateSceneInputSchema>

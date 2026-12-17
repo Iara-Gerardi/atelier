@@ -27,7 +27,7 @@ export function buildPrompt(input: BuildPromptInput): string {
     '',
     'Hard requirements:',
     `- Import the source component exactly as: ${input.componentImportStatement}`,
-    "- Import types exactly as: import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'",
+    "- Import types exactly as: import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'",
     `- Export typed meta: export const meta: FrameMeta${makeVariantGeneric(input.variants)} = { ... }`,
     `- Declare typed states: const states: Record<StateKey, ComponentState${makeVariantGeneric(input.variants)}> = { ... }`,
     '- Every state must include a concise, user-facing description.',

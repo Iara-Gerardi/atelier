@@ -1,3 +1,4 @@
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { toPosix } from '../frame-generator/paths'
 
@@ -10,7 +11,7 @@ function ensureInside(parentDir: string, candidatePath: string, label: string): 
 }
 
 export function resolveScenesDir(rootDir: string): string {
-  return path.resolve(path.resolve(rootDir), '.atelier', 'scenes')
+  return path.join(atelierDir(rootDir), 'scenes')
 }
 
 export function resolveSceneOutputPath(

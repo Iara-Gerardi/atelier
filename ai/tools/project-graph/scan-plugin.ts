@@ -6,7 +6,7 @@ import type { Finding, ScanReport } from './types'
 export interface ScanStatus {
   state: 'idle' | 'running' | 'ok' | 'failed'
   finishedAt?: string
-  /** Error and warning findings; info findings stay in .atelier/generated/report.json. */
+  /** Error and warning findings; info findings stay in atelier/generated/report.json. */
   findings: Finding[]
   recheck?: ScanReport['recheck']
   error?: string
@@ -17,7 +17,7 @@ const STATUS_EVENT = 'atelier:scan'
 /**
  * Keeps the project graph and impact report current while the preview runs.
  * Every relevant file change (frames, scenes, variants, components, mocks,
- * feature contracts) triggers a debounced scan that writes `.atelier/generated/*`, logs new problems to the
+ * feature contracts) triggers a debounced scan that writes `atelier/generated/*`, logs new problems to the
  * terminal and pushes them to the workbench UI. It never edits sources.
  */
 export function scanOnChangePlugin(root: string, enabled: boolean): Plugin {

@@ -71,7 +71,7 @@ export function normalizeFrameSource(
 ): string {
   const variantGeneric = makeVariantGeneric(params.variants)
   const componentImportLine = params.componentImportStatement
-  const typeImportLine = "import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'"
+  const typeImportLine = "import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'"
 
   let source = unwrapFence(generatedText)
 

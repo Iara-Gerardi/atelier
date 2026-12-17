@@ -1,9 +1,10 @@
+import { scoreProposals, type DecisionEngine } from './decisions'
 import { z } from 'zod'
 import { generateAtelierText } from '../provider'
 import type { collectInitEvidence } from './evidence'
 
 type Evidence = ReturnType<typeof collectInitEvidence>
-type Model = { rootDir: string; model: string }
+type Model = { rootDir: string; model: string; decisions: DecisionEngine }
 
 const label = z.string().trim().min(1).max(120)
 const description = z.string().trim().min(1).max(420)
@@ -32,6 +33,7 @@ interface Workflow<T> {
   reviewed: number
   available: number
   definitions: T
+  scores?: Record<string, number>
   rejected?: number
   reason?: string
 }
@@ -49,10 +51,11 @@ function sample<T>(items: readonly T[], budget: number): T[] {
   return bounded
 }
 
-async function suggest<T>(input: {
+async function suggest<T extends unknown[]>(input: {
   model?: Model
   reviewed: number
   available: number
+  criterion: string
   task: string
   context: unknown
   schema: z.ZodType<T>
@@ -74,9 +77,16 @@ async function suggest<T>(input: {
       ].join('\n'),
     })
     const proposal = input.schema.parse(JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')))
-    const definitions = input.accept(proposal)
-    const rejected = Array.isArray(proposal) && Array.isArray(definitions) ? proposal.length - definitions.length : 0
-    return { mode: 'ai', reviewed: input.reviewed, available: input.available, definitions, ...(rejected ? { rejected } : {}) }
+    const accepted = input.accept(proposal)
+    let definitions = accepted
+    let scores: Record<string, number> | undefined
+    if (accepted.length && input.model.decisions !== 'off') {
+      const decisions = await scoreProposals(input.model.rootDir, input.model.decisions, input.context, accepted, input.criterion)
+      scores = decisions
+      definitions = accepted.filter((_, i) => decisions['proposal_' + i] >= 0.7) as T
+    }
+    const rejected = proposal.length - definitions.length
+    return { mode: 'ai', reviewed: input.reviewed, available: input.available, definitions, scores, ...(rejected ? { rejected } : {}) }
   } catch (error) {
     const reason = error instanceof SyntaxError || error instanceof z.ZodError
       ? 'The provider returned an invalid proposal.'
@@ -101,6 +111,7 @@ export async function defineScenes(evidence: Evidence, model?: Model) {
   const sentLinks = new Set(compact.map(link => linkKey(link.from, link.to)))
   const proposed = await suggest({
     model, schema: proposedScenes, reviewed: compact.length, available: routePairs.length,
+    criterion: 'The steps describe a coherent user goal and every adjacent transition is evidenced.',
     task: 'Group observed transitions into meaningful user flows. Return [{name,goal,steps:[route,...]}]. Every consecutive pair must occur in navigation. Steps are exact route strings. Avoid duplicate routes within a flow and already named scenes.',
     context: { navigation: compact, existingScenes: sample(existingScenes, 800) },
     accept: items => items.filter(item => new Set(item.steps).size === item.steps.length
@@ -134,6 +145,7 @@ export async function defineVariants(evidence: Evidence, model?: Model) {
   const proposed = await suggest({
     model, schema: proposedVariants, reviewed: new Set(compact.map(signal => signal.file)).size >= 2 ? compact.length : 0,
     available: signals.length,
+    criterion: 'Multiple independent screens consume the same global axis with these values.',
     task: 'Define global axes with enumerated values and a default grounded in signals from two or more different files. Require evidence of shared app configuration or consumption, not just matching names in local variables. Auth, locale, flags and theme can be global. Local loading, errors, selections and dialogs are frame states. Keep existing axes. Return [{key,label,description,default,values:[string,...],evidence:[zero-based indexes into signals]}].',
     context: { declaredVariants: sample(Object.entries(declaredVariants), 1600), signals: compact },
     accept: items => items.filter(item => {
@@ -164,6 +176,7 @@ export async function defineFrameStates(evidence: Evidence, model?: Model) {
   const accepted = new Set<string>()
   const proposed = await suggest({
     model, schema: proposedStates, reviewed: compact.length, available: frames.length,
+    criterion: 'The state is reachable and visually distinct from declared states in this frame.',
     task: 'Define additional reproducible, visibly distinct frame states. Keep declared states unchanged; do not equate every branch with a state. A source component without a frame is a frame candidate. Exclude global axes and implementation details. Return [{frame:<index field>,key,description,evidence:[zero-based indexes into that frame refs]}].',
     context: compact,
     accept: items => items.filter(item => {

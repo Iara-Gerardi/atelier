@@ -309,6 +309,7 @@ export default function PreviewShell() {
     }
     setSelection((prev) => ({
       ...prev,
+      nodeId: scene.category === 'Auto' && scene.scene.nodes[outcomeId]?.frame === outcome.frame ? outcomeId : prev.nodeId,
       sceneFrame: outcome.frame,
       sceneState: outcome.state,
     }))

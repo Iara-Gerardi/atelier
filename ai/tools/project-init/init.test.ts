@@ -52,7 +52,7 @@ test('persists the graph and local flow and state discovery before any frames ex
   const root = await makeProject(false)
   const result = await runAtelierInit({ rootDir: root, staticOnly: true })
   expect(generateAtelierText).not.toHaveBeenCalled()
-  expect(JSON.parse(await readFile(path.join(root, '.atelier/generated/graph.json'), 'utf8')).fingerprint)
+  expect(JSON.parse(await readFile(path.join(root, 'atelier/generated/graph.json'), 'utf8')).fingerprint)
     .toBe(result.fingerprint)
   expect(JSON.parse(await readFile(path.join(root, initOutput), 'utf8')).fingerprint).toBe(result.fingerprint)
   expect(result.scenes.definitions.map(flow => flow.steps.map(step => step.route)))
@@ -80,7 +80,7 @@ test('runs three bounded workflows concurrently and preserves grounded declarati
     expect(model).toBe('openai/gpt-5-mini')
     expect(abortSignal).toBeInstanceOf(AbortSignal)
     expect(prompt).not.toContain('DO_NOT_PUT_THIS_IN_A_PROMPT')
-    expect(JSON.parse(await readFile(path.join(root, '.atelier/generated/graph.json'), 'utf8')).frames[0].name).toBe('Shop')
+    expect(JSON.parse(await readFile(path.join(root, 'atelier/generated/graph.json'), 'utf8')).frames[0].name).toBe('Shop')
     const context = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
     if (context.navigation) return JSON.stringify([
       { name: 'Complete checkout', goal: 'Buy items and confirm checkout.', steps: ['/shop', '/checkout', '/complete'] },
@@ -122,4 +122,71 @@ test('keeps local results when one model workflow fails', async () => {
   ]) })
   expect(result.variants.mode).toBe('ai')
   expect(result.states.mode).toBe('ai')
+})
+
+test('generates usable src previews, preserves edits and removes obsolete owned previews', async () => {
+  const root = await makeProject(false)
+  const { rename, appendFile } = await import('node:fs/promises')
+  await mkdir(path.join(root, 'src/components'), { recursive: true })
+  await rename(path.join(root, 'app'), path.join(root, 'src/app'))
+  const component = path.join(root, 'src/components/Badge.tsx')
+  await writeFile(component, "export function Badge({status}: {status: 'idle' | 'busy'}) { return <p>{status}</p> }")
+  const result = await runAtelierInit({ rootDir: root, staticOnly: true })
+  const directory = path.join(root, 'src/atelier')
+  const graph = JSON.parse(await readFile(path.join(directory, 'generated/graph.json'), 'utf8'))
+  expect(graph.frames).toHaveLength(4)
+  expect(graph.frames).toContainEqual(expect.objectContaining({ name: 'Badge', states: ['idle', 'busy'] }))
+  expect(graph.findings.filter((finding: { severity: string }) => finding.severity === 'error')).toEqual([])
+  expect(result.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(2)
+  const badge = path.join(root, graph.frames.find((frame: { name: string }) => frame.name === 'Badge').file)
+  await appendFile(badge, '// user edit')
+  await runAtelierInit({ rootDir: root, staticOnly: true })
+  expect(await readFile(badge, 'utf8')).toContain('// user edit')
+  await rm(path.join(root, 'src/app/complete/page.tsx'))
+  const refreshed = await runAtelierInit({ rootDir: root, staticOnly: true })
+  expect(refreshed.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(1)
+  expect(await readFile(badge, 'utf8')).toContain('// user edit')
+})
+
+test('binds a shared enum prop to the proposed global axis', async () => {
+  const root = await makeProject(false)
+  await mkdir(path.join(root, 'components'))
+  for (const name of ['Header', 'Footer']) {
+    await writeFile(path.join(root, 'components', name + '.tsx'),
+      'export function ' + name + "({theme}: {theme: 'light' | 'dark'}) { return <div>{theme}</div> }")
+  }
+  vi.mocked(generateAtelierText).mockImplementation(async ({ prompt }) => {
+    if (!prompt.includes('Define global axes')) return '[]'
+    const { signals } = JSON.parse(prompt.split('\n').at(-1)!)
+    const evidence = ['Header', 'Footer'].map(name => signals.findIndex((s: {file: string}) => s.file.includes(name)))
+    return JSON.stringify([{ key: 'theme', label: 'Theme', description: 'Appearance', values: ['light', 'dark'], default: 'light', evidence }])
+  })
+  await runAtelierInit({ rootDir: root })
+  const graph = JSON.parse(await readFile(path.join(root, 'atelier/generated/graph.json'), 'utf8'))
+  expect(graph.variants.theme.default).toBe('light')
+  expect(graph.frames.filter((frame: {variants: string[]}) => frame.variants.includes('theme'))).toHaveLength(2)
+})
+
+test.each(['gemini', 'jev'])('filters unsupported proposals in the %s workflow and caches the decision', async decisions => {
+  const root = await makeProject(false)
+  vi.stubEnv('TYPESAFE_API_KEY', 'test')
+  vi.stubEnv('GEMINI_API_KEY', 'test')
+  const request = vi.fn(async () => Response.json({ answers: { proposal_0: { noul: 0.2 }, proposal_1: { noul: 0.95 } } }))
+  vi.stubGlobal('fetch', request)
+  try {
+    vi.mocked(generateAtelierText).mockImplementation(async ({ prompt }) => prompt.includes('Group observed transitions')
+      ? JSON.stringify([
+        { name: 'Wrong goal', goal: 'Order tickets', steps: ['/shop', '/checkout'] },
+        { name: 'Checkout', goal: 'Complete order', steps: ['/checkout', '/complete'] },
+      ]) : '[]')
+    const run = () => runAtelierInit({ rootDir: root, decisions })
+    const result = await run()
+    expect(result.scenes.rejected).toBe(1)
+    expect(result.scenes.definitions.map(flow => flow.name)).toEqual(['Checkout', '/shop → /checkout'])
+    await run()
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  }
 })

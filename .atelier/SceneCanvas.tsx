@@ -272,7 +272,15 @@ export default function SceneCanvas({
         renderKey={renderKey}
       >
         <SceneActionContext.Provider value={action}>
-          {state.render({ variants: visibleVariants })}
+          {scene.category === 'Auto' ? (
+            <div style={{ display: 'contents' }} onClick={event => {
+              if (event.defaultPrevented || !(event.target instanceof Element)) return
+              const href = event.target.closest('a')?.getAttribute('href')
+              if (href && dispatchByHref(href)) event.preventDefault()
+            }}>
+              {state.render({ variants: visibleVariants })}
+            </div>
+          ) : state.render({ variants: visibleVariants })}
         </SceneActionContext.Provider>
       </FrameSurface>
     </div>

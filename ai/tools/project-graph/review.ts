@@ -1,3 +1,4 @@
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { loadEnvConfig } from '@next/env'
 import { z } from 'zod'
@@ -34,7 +35,7 @@ export async function reviewAffectedStates(root: string, graph: ProjectGraph, op
     const source = readText(root, file)
     const candidates = extractStateCandidates(source, file)
     const fingerprint = hash(JSON.stringify({ dependency: dependencyFingerprint(graph, fileId(file)), candidates, model, questionVersion: 1 }))
-    const cachePath = path.join(root, '.atelier/generated/reviews', `${hash(file).slice(0, 24)}.json`)
+    const cachePath = path.join(atelierDir(root), 'generated/reviews', `${hash(file).slice(0, 24)}.json`)
     let cache = await readJson<{ fingerprint: string; reviews: { id: string; probability: number }[] }>(cachePath)
     if (cache?.fingerprint !== fingerprint) {
       const reviews = await reviewStateCandidatesWithJev({ componentSource: source, componentName: path.basename(file), candidates, rootDir: root, model })

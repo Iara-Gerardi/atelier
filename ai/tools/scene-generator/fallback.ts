@@ -80,7 +80,7 @@ export function buildFallbackSceneSource(input: {
     ].join('\n')
   }
 
-  return `import type { SceneDef, SceneMeta } from '@/.atelier/registry/types'
+  return `import type { SceneDef, SceneMeta } from '@iaragerardi/atelier/types'
 
 ${metaBlock}
 

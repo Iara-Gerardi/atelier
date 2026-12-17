@@ -82,7 +82,7 @@ describe('directed project graph', () => {
   it('check mode never advances the baseline or writes derived files', async () => {
     const { root, put } = fixture()
     expect((await runProjectScan({rootDir:root})).drift).toBe(true)
-    const file = path.join(root, '.atelier/generated/graph.json')
+    const file = path.join(root, 'atelier/generated/graph.json')
     const before = readFileSync(file, 'utf8')
     put('actions/student.ts', 'export async function createStudent() { return {ok: false} }')
     const check = await runProjectScan({rootDir:root,check:true})

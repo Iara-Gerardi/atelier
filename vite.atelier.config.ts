@@ -1,4 +1,5 @@
 import { defineConfig, loadConfigFromFile, loadEnv, normalizePath, searchForWorkspaceRoot } from 'vite'
+import { atelierDir, readPath } from './ai/tools/layout'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/postcss'
 import { existsSync, readFileSync } from 'node:fs'
@@ -61,7 +62,7 @@ function tsconfigSyncPlugin(atelier: ReturnType<typeof resolveConfig>): Plugin {
     name: 'atelier-tsconfig-sync',
     configResolved() {
       try {
-        writeTsconfigPaths(atelier, path.join(atelier.root, '.atelier/tsconfig.json'))
+        writeTsconfigPaths(atelier, readPath(atelier.root, 'tsconfig.json'))
       } catch (err) {
         console.warn('[atelier] could not sync tsconfig paths:', err)
       }
@@ -72,10 +73,23 @@ function tsconfigSyncPlugin(atelier: ReturnType<typeof resolveConfig>): Plugin {
 function workbenchPlugin(installed: boolean, globalCss: string | null): Plugin {
   return {
     name: 'atelier-workbench',
-    resolveId(id) {
+    resolveId(id, importer) {
+      if (id === './variants' && importer?.startsWith(normalizePath(WORKBENCH_DIR))) {
+        const registry = readPath(process.cwd(), 'variants.ts')
+        if (existsSync(registry) && registry !== path.join(WORKBENCH_DIR, 'variants.ts')) return '\0atelier:variants'
+      }
       if (id === STYLES_ALIAS && !globalCss) return '\0' + STYLES_ALIAS
     },
     load(id) {
+      if (id === '\0atelier:variants') {
+        const registry = normalizePath(readPath(process.cwd(), 'variants.ts'))
+        return [
+          'import { variantAxes } from ' + JSON.stringify(registry),
+          'export { variantAxes }',
+          'export const defaultVariants = Object.fromEntries(Object.entries(variantAxes).map(([key, axis]) => [key, axis.default]))',
+          'export const describeValue = (key, value) => variantAxes[key]?.values.find(entry => entry.value === value)',
+        ].join('\n')
+      }
       if (id === '\0' + STYLES_ALIAS) return 'export {}'
     },
     configureServer(server) {
@@ -143,8 +157,10 @@ export default defineConfig(async (env) => {
       dedupe: ['react', 'react-dom'],
       alias: [
         { find: '/.atelier/main.tsx', replacement: path.join(WORKBENCH_DIR, 'main.tsx') },
+        { find: 'atelier:oldframes', replacement: path.join(root, '.atelier/frames') },
+        { find: 'atelier:oldscenes', replacement: path.join(root, '.atelier/scenes') },
         { find: 'atelier:frames', replacement: atelier.framesDir },
-        { find: 'atelier:scenes', replacement: path.join(root, '.atelier/scenes') },
+        { find: 'atelier:scenes', replacement: path.join(atelierDir(root), 'scenes') },
         ...(atelier.globalCss ? [{ find: STYLES_ALIAS, replacement: atelier.globalCss }] : []),
         ...(atelier.nextShims ? shimAliases() : []),
         ...buildAliases(atelier),

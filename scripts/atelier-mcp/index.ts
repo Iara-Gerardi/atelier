@@ -213,7 +213,7 @@ server.tool(
 
 server.tool(
   'generate_frame',
-  'Generate a strongly-typed Atelier frame from one source component file. Use mode=preview to inspect output without writing files, or mode=write to create/update the frame under .atelier/frames/.',
+  'Generate a strongly-typed Atelier frame from one source component file. Use mode=preview to inspect output without writing files, or mode=write to create/update the frame under atelier/frames/.',
   {
     componentPath: generateFrameInputSchema.shape.componentPath,
     componentName: generateFrameInputSchema.shape.componentName,
@@ -248,7 +248,7 @@ server.tool(
 
 server.tool(
   'generate_frame_from_chat',
-  'Chat-friendly wrapper for generate_frame that accepts a component name and infers components/<name>.tsx. Use mode=preview to inspect output or mode=write to create/update a frame under .atelier/frames/.',
+  'Chat-friendly wrapper for generate_frame that accepts a component name and infers components/<name>.tsx. Use mode=preview to inspect output or mode=write to create/update a frame under atelier/frames/.',
   {
     componentName: z
       .string()
@@ -294,7 +294,7 @@ server.tool(
 
 server.tool(
   'generate_states',
-  'Cheaply extract React component state candidates with the TypeScript AST, validate every candidate with Jev in one AI SDK request, and preview or write a YAML manifest under .atelier/states/.',
+  'Cheaply extract React component state candidates with the TypeScript AST, validate every candidate with Jev in one AI SDK request, and preview or write a YAML manifest under atelier/states/.',
   {
     componentPath: generateStateManifestInputSchema.shape.componentPath,
     componentName: generateStateManifestInputSchema.shape.componentName,
@@ -329,7 +329,7 @@ server.tool(
 
 server.tool(
   'generate_scene',
-  'Generate a strongly-typed Atelier scene that wires existing frames under .atelier/frames/ into a user flow. Outcomes are frame-to-frame transitions only. Use mode=preview to inspect output without writing, or mode=write to create/update the scene under .atelier/scenes/.',
+  'Generate a strongly-typed Atelier scene that wires existing frames under atelier/frames/ into a user flow. Outcomes are frame-to-frame transitions only. Use mode=preview to inspect output without writing, or mode=write to create/update the scene under atelier/scenes/.',
   {
     name: generateSceneInputSchema.shape.name,
     description: generateSceneInputSchema.shape.description,

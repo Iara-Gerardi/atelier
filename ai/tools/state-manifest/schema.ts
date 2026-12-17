@@ -13,7 +13,7 @@ export const generateStateManifestInputSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      'Optional YAML output path under .atelier/states/; defaults to <Component>.states.yaml.'
+      'Optional YAML output path under atelier/states/; defaults to <Component>.states.yaml.'
     ),
   review: z
     .boolean()

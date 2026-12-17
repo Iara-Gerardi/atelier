@@ -1,3 +1,4 @@
+import { atelierDir } from '../layout'
 import path from 'node:path'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { stringify } from 'yaml'
@@ -23,7 +24,7 @@ function resolveManifestOutputPath(
   componentName: string,
   outputPath?: string
 ): string {
-  const statesRoot = path.resolve(rootDir, '.atelier', 'states')
+  const statesRoot = path.join(atelierDir(rootDir), 'states')
   const resolved = outputPath
     ? path.resolve(rootDir, outputPath)
     : path.resolve(statesRoot, `${componentName}.states.yaml`)

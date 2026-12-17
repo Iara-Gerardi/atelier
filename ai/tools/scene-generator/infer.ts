@@ -1,3 +1,6 @@
+import ts from 'typescript'
+import { defaultValue, namedValue, objectEntries, property, stringValue, arrayValues } from '../project-graph/source'
+import { atelierDir, readPath } from '../layout'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
@@ -9,7 +12,7 @@ export interface FrameCatalogEntry {
   variants: string[]
 }
 
-/** The available variant axes, statically parsed from `.atelier/variants.ts`. */
+/** The available variant axes, statically parsed from `atelier/variants.ts`. */
 export interface VariantRegistry {
   axes: string[]
   source: string
@@ -117,29 +120,19 @@ function extractTopLevelKeys(body: string): string[] {
 }
 
 function parseFrameFile(source: string): FrameCatalogEntry | null {
-  const nameMatch = source.match(/name:\s*['"]([^'"]+)['"]/)
-  if (!nameMatch) return null
-  const name = nameMatch[1]
-
-  const variants: string[] = []
-  const variantsMatch = source.match(/variants:\s*\[([^\]]*)\]/)
-  if (variantsMatch) {
-    for (const literal of variantsMatch[1].matchAll(/['"]([^'"]+)['"]/g)) {
-      variants.push(literal[1])
-    }
-  }
-
-  let states: string[] = []
-  const statesAnchor = source.search(/Record<\s*StateKey\s*,\s*ComponentState/)
-  const body = readObjectBody(source, statesAnchor === -1 ? 0 : statesAnchor)
-  if (body) states = extractTopLevelKeys(body)
-
+  const sf = ts.createSourceFile('preview.tsx', source, ts.ScriptTarget.Latest, true)
+  const meta = namedValue(sf, 'meta')
+  const name = stringValue(property(meta, 'name'))
+  if (!name) return null
+  const variants = (arrayValues(property(meta, 'variants')) ?? []).flatMap(value => stringValue(value) ?? [])
+  const states = (objectEntries(defaultValue(sf)) ?? []).map(([key]) => key)
   return { name, states, variants }
 }
 
-/** Build the frame catalog by statically parsing every `.atelier/frames/*.frame.tsx`. */
+/** Build the frame catalog by statically parsing every `atelier/frames/*.frame.tsx`. */
 export async function buildFrameCatalog(rootDir: string): Promise<FrameCatalogEntry[]> {
-  const files = await walkFrameFiles(path.resolve(rootDir, '.atelier', 'frames'))
+  const files = await walkFrameFiles(path.join(atelierDir(rootDir), 'frames'))
+  files.push(...await walkFrameFiles(path.resolve(rootDir, '.atelier/frames')))
   const catalog: FrameCatalogEntry[] = []
   for (const file of files) {
     const source = await readFile(file, 'utf8')
@@ -151,7 +144,7 @@ export async function buildFrameCatalog(rootDir: string): Promise<FrameCatalogEn
 
 /** Read the variant registry so scene gates can reference valid axes. */
 export async function readVariantRegistry(rootDir: string): Promise<VariantRegistry> {
-  const variantsPath = path.resolve(rootDir, '.atelier', 'variants.ts')
+  const variantsPath = readPath(rootDir, 'variants.ts')
   if (!existsSync(variantsPath)) return { axes: [], source: '' }
   const source = await readFile(variantsPath, 'utf8')
 

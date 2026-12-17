@@ -1,3 +1,4 @@
+import { readPath } from './layout'
 import path from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { loadEnvConfig } from '@next/env'
@@ -16,7 +17,7 @@ import { createWrappedGatewayModel } from './lm'
  *    `@ai-sdk/<provider>` package is loaded lazily and called with the user's own
  *    key. Model ids are bare (e.g. `gpt-5.5`, `claude-3-7-sonnet`).
  *
- * The active choice is read from `.atelier/ai.config.json` (written by
+ * The active choice is read from `atelier/ai.config.json` (written by
  * `npm run atelier:setup`) and may be overridden per call.
  */
 
@@ -59,7 +60,7 @@ function ensureProjectEnvLoaded(rootDir: string): void {
 
 /**
  * Resolve the active AI config from (in order of precedence): explicit env
- * overrides, `.atelier/ai.config.json`, then built-in gateway defaults.
+ * overrides, `atelier/ai.config.json`, then built-in gateway defaults.
  */
 export function resolveAiConfig(rootDir: string = process.cwd()): AtelierAiConfig {
   ensureProjectEnvLoaded(rootDir)
@@ -76,14 +77,14 @@ export function resolveAiConfig(rootDir: string = process.cwd()): AtelierAiConfi
 }
 
 function readConfigFile(rootDir: string): Partial<AtelierAiConfig> | null {
-  const configPath = path.resolve(rootDir, '.atelier', 'ai.config.json')
+  const configPath = readPath(rootDir, 'ai.config.json')
   if (!existsSync(configPath)) return null
   try {
     const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as Partial<AtelierAiConfig>
     return parsed
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    throw new Error(`Could not parse .atelier/ai.config.json: ${message}`)
+    throw new Error(`Could not parse atelier/ai.config.json: ${message}`)
   }
 }
 
@@ -170,7 +171,7 @@ async function createProviderModel(config: AtelierAiConfig, model: string) {
 
 /**
  * Generate text using the configured provider. `model` overrides the configured
- * default for a single call. Honors `.atelier/ai.config.json` and env overrides.
+ * default for a single call. Honors `atelier/ai.config.json` and env overrides.
  */
 export async function generateAtelierText(params: {
   prompt: string
