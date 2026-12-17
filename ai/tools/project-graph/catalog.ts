@@ -18,13 +18,14 @@ export function readFeatures(files: Record<string, string>): { features: Feature
   const features: Feature[] = []
   const findings: Finding[] = []
   for (const [file, source] of Object.entries(files)) {
-    const match = /^features\/([^/]+)\/index\.md$/.exec(file)
+    const match = /^(?:(?:src\/)?atelier\/)?features\/([^/]+)\/index\.md$/.exec(file)
     if (!match) continue
     try {
       const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)
       if (!frontmatter) throw new Error('Missing YAML frontmatter')
       const feature = featureSchema.parse(parse(frontmatter[1]))
       if (feature.slug !== match[1]) throw new Error('slug must match the feature directory')
+      if (features.some(item => item.slug === feature.slug)) throw new Error('Duplicate feature slug')
       features.push(feature)
     } catch (error) {
       findings.push({ code: 'invalid-feature', severity: 'error', file, message: String(error) })

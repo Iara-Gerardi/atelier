@@ -113,7 +113,7 @@ Run `npx atelier init --refresh` to redo discovery for an unchanged graph, or ad
 | **Mock** | A browser-safe replacement for a module the component imports (server actions, data hooks). Same path, same exports. | `atelier/mocks/<same path as the import>` |
 | **Variant** | A global axis the whole app reacts to, such as auth role or locale. Layered on top of frames and scenes. | `atelier/variants.ts` |
 | **Scene** | A user flow: nodes that point at `(frame, state)`, connected by outcomes. | `atelier/scenes/<Name>.scene.tsx` |
-| **Feature contract** | A short note naming a feature's goal and entry points; the scan derives which frames it uses. | `features/<slug>/index.md` |
+| **Feature contract** | A short note naming a feature's goal and entry points; the scan derives which frames it uses. | `atelier/features/<slug>/index.md` or `features/<slug>/index.md` |
 
 ### Frames and states
 

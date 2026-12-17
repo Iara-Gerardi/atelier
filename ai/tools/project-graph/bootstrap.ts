@@ -27,7 +27,7 @@ export function validateCatalogProposal(graph: ProjectGraph, input: unknown): Fe
 export async function bootstrapCatalog(options: { rootDir?: string; write?: boolean; model?: string; reviewModel?: string; threshold?: number; proposal?: unknown }) {
   const root = path.resolve(options.rootDir ?? process.cwd())
   const graph = scanProject(root)
-  if (Object.keys(graph.files).some(file => /^features\/[^/]+\/index\.md$/.test(file))) throw new Error('A feature catalog already exists. Maintain its entries with feature-analyst; global rediscovery would overwrite established boundaries.')
+  if (Object.keys(graph.files).some(file => /^(?:(?:src\/)?atelier\/)?features\/[^/]+\/index\.md$/.test(file))) throw new Error('A feature catalog already exists. Maintain its entries with feature-analyst; global rediscovery would overwrite established boundaries.')
   const threshold = z.number().finite().min(0).max(1).parse(options.threshold ?? 0.7)
   const relevant = new Set(graph.nodes.filter(node => node.kind === 'frame' || node.kind === 'scene' || /^(?:src\/)?(?:app|components|actions|hooks)\//.test(node.file)).map(node => node.id))
   const evidence = {
@@ -60,7 +60,7 @@ export async function bootstrapCatalog(options: { rootDir?: string; write?: bool
     const lock = await open(lockPath, 'wx')
     try {
       for (const feature of features) {
-        const target = path.join(root, 'features', feature.slug)
+        const target = path.join(atelierDir(root), 'features', feature.slug)
         await mkdir(target, { recursive: true })
         await writeFile(path.join(target, 'index.md'), `---\n${stringify(feature)}---\n`, { flag: 'wx' })
       }

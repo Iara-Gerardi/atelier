@@ -21,7 +21,7 @@ async function main() {
     process.env.ATELIER_COVERAGE = '1'
     const { createServer } = await import('vite')
     const localConfig = path.join(root, 'vite.atelier.config.ts')
-    const configFile = existsSync(localConfig) ? localConfig : path.join(__dirname, '../vite.atelier.config.ts')
+    const configFile = existsSync(localConfig) ? localConfig : path.join(__dirname, '../dist/preview/config.mjs')
     process.chdir(root)
     server = await createServer({ root, configFile, server: { port: 0, open: false, host: '127.0.0.1' } })
     try { await server.listen() } catch (error) { await server.close(); throw error }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,11 +32,12 @@ if (!supported) {
   process.exit(subcommand && subcommand !== '--help' && subcommand !== '-h' ? 1 : 0)
 }
 
+const config = path.join(pkgRoot, 'dist/preview/config.mjs')
 const baseArgs = subcommand === 'preview'
   ? [
       fileURLToPath(new URL('bin/vite.js', import.meta.resolve('vite/package.json'))),
       '--config',
-      path.join(pkgRoot, 'vite.atelier.config.ts'),
+      existsSync(config) ? config : path.join(pkgRoot, 'vite.atelier.config.ts'),
     ]
   : ['--import', import.meta.resolve('tsx'), path.join(pkgRoot, 'scripts', COMMANDS[subcommand])]
 const result = spawnSync(process.execPath, [...baseArgs, ...rest], {

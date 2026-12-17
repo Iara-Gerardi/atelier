@@ -287,7 +287,8 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
   const usages: ProjectGraph['usages'] = []
   const classified = new Set<string>()
   for (const feature of catalog.features) {
-    const file = `features/${feature.slug}/index.md`
+    const relativePath = 'features/' + feature.slug + '/index.md'
+    const file = [relativePath, 'atelier/' + relativePath, 'src/atelier/' + relativePath].find(entry => files[entry])!
     const fid = `feature:${feature.slug}`
     addNode({ id: fid, name: feature.name, file, kind: 'feature', hash: files[file] })
     const starts: string[] = []

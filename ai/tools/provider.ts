@@ -1,7 +1,7 @@
 import { readPath } from './layout'
 import path from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { loadEnvConfig } from '@next/env'
+import nextEnv from '@next/env'
 import { generateText, wrapLanguageModel } from 'ai'
 import { devToolsMiddleware } from '@ai-sdk/devtools'
 import { createWrappedGatewayModel } from './lm'
@@ -55,7 +55,7 @@ let envLoaded = false
 function ensureProjectEnvLoaded(rootDir: string): void {
   if (envLoaded) return
   envLoaded = true
-  loadEnvConfig(rootDir)
+  nextEnv.loadEnvConfig(rootDir)
 }
 
 /**

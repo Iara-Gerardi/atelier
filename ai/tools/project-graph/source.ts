@@ -42,7 +42,7 @@ export function isScanInput(file: string): boolean {
   if (isIgnoredPath(file)) return false
   if (/(?:\.test|\.spec|\.d)\.[cm]?[jt]sx?$/.test(file)) return false
   return /\.[cm]?[jt]sx?$/.test(file)
-    || /^(?:features\/[^/]+\/index\.md|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file)
+    || /^(?:(?:(?:src\/)?atelier\/)?features\/[^/]+\/index\.md|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file)
     || /(?:^|\/)tsconfig[^/]*\.json$/.test(file)
 }
 

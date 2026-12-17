@@ -1,5 +1,6 @@
 import { defineConfig, loadConfigFromFile, loadEnv, normalizePath, searchForWorkspaceRoot } from 'vite'
 import { atelierDir, readPath } from './ai/tools/layout'
+import ts from 'typescript'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/postcss'
 import { existsSync, readFileSync } from 'node:fs'
@@ -10,7 +11,11 @@ import { buildAliases, parseAtelierConfig, resolveConfig, writeTsconfigPaths } f
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
 import { scanOnChangePlugin } from './ai/tools/project-graph/scan-plugin'
 
-const WORKBENCH_DIR = path.join(__dirname, '.atelier')
+import { fileURLToPath } from 'node:url'
+const configDir = path.dirname(fileURLToPath(import.meta.url))
+const WORKBENCH_DIR = existsSync(path.join(configDir, '.atelier/index.html'))
+  ? path.join(configDir, '.atelier')
+  : path.resolve(configDir, '../../.atelier')
 const SHIMS_DIR = path.join(WORKBENCH_DIR, 'shims')
 const PREVIEW_URL = '/.atelier/index.html'
 const PREVIEW_FILE = path.join(WORKBENCH_DIR, 'index.html')
@@ -23,6 +28,7 @@ const STYLES_ALIAS = 'atelier:styles'
  */
 function shimAliases() {
   return [
+    { find: 'atelier:font', replacement: path.join(SHIMS_DIR, 'next-font.ts') },
     { find: /^next\/navigation$/, replacement: path.join(SHIMS_DIR, 'next-navigation.tsx') },
     { find: /^next\/link$/, replacement: path.join(SHIMS_DIR, 'next-link.tsx') },
     { find: /^next\/image$/, replacement: path.join(SHIMS_DIR, 'next-image.tsx') },
@@ -66,6 +72,33 @@ function tsconfigSyncPlugin(atelier: ReturnType<typeof resolveConfig>): Plugin {
       } catch (err) {
         console.warn('[atelier] could not sync tsconfig paths:', err)
       }
+    },
+  }
+}
+
+// Next replaces font imports at compile time. In Vite, use the installed
+// font family when available and keep the browser fallback otherwise.
+function nextFontsPlugin(): Plugin {
+  return {
+    name: 'atelier-next-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!code.includes('next/font/google') || !/\.[jt]sx?$/.test(id)) return
+      const source = ts.createSourceFile(id, code, ts.ScriptTarget.Latest, true)
+      let output = code
+      for (const statement of [...source.statements].reverse()) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
+          || statement.moduleSpecifier.text !== 'next/font/google') continue
+        const bindings = statement.importClause?.namedBindings
+        if (!bindings || !ts.isNamedImports(bindings) || statement.importClause?.isTypeOnly) continue
+        const declarations = bindings.elements.filter(item => !item.isTypeOnly).map(item => {
+          const font = (item.propertyName ?? item.name).text
+          return 'const ' + item.name.text + ' = __atelierPreviewFont(' + JSON.stringify(font) + ');'
+        })
+        output = output.slice(0, statement.getStart()) + declarations.join('\n') + output.slice(statement.end)
+      }
+      if (output !== code) output = "import { previewFont as __atelierPreviewFont } from 'atelier:font';\n" + output
+      return output === code ? undefined : { code: output, map: null }
     },
   }
 }
@@ -144,6 +177,7 @@ export default defineConfig(async (env) => {
   return {
     root,
     plugins: [
+      atelier.nextShims && nextFontsPlugin(),
       renderCoveragePlugin(root), scanOnChangePlugin(root, atelier.scanOnChange), react(),
       tsconfigSyncPlugin(atelier), workbenchPlugin(installed, atelier.globalCss),
     ],

@@ -47,6 +47,7 @@
     ".atelier/shims/",
     ".github/agents/",
     ".agents/skills/",
+    "dist/preview/config.mjs",
     "vite.atelier.config.ts",
     "atelier.config.ts",
     "README.md",
@@ -54,6 +55,7 @@
     "!.atelier/**/*.test.ts"
   ],
   "scripts": {
+    "prepack": "node scripts/build-preview.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

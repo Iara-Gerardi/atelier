@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { loadEnvConfig } from '@next/env'
+import nextEnv from '@next/env'
 import type { StateCandidate } from './extract'
 
 export const DEFAULT_JEV_MODEL = 'jev-latest'
@@ -30,7 +30,7 @@ export async function reviewStateCandidatesWithJev(params: {
   rootDir?: string
 }): Promise<StateReview[]> {
   const rootDir = path.resolve(params.rootDir ?? process.cwd())
-  loadEnvConfig(rootDir)
+  nextEnv.loadEnvConfig(rootDir)
 
   const apiKey = process.env.TYPESAFE_API_KEY ?? process.env.JEV_API
   if (!apiKey) {
