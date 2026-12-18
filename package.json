@@ -34,7 +34,8 @@
       "default": "./dist/config.js"
     },
     "./types": {
-      "types": "./dist/types.d.ts"
+      "types": "./dist/types.d.ts",
+      "default": "./dist/types.js"
     },
     "./scene": {
       "types": "./dist/scene.d.ts",
