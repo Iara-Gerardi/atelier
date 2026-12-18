@@ -78,7 +78,7 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  // Supports `npm run gen-scene --name Foo` (without npm's "--" passthrough)
+  // Supports `npx atelier gen-scene --name Foo` (without npm's "--" passthrough)
   if (!parsed.name && typeof process.env.npm_config_name === 'string' && process.env.npm_config_name !== 'true') {
     parsed.name = process.env.npm_config_name
   }
@@ -113,12 +113,12 @@ function parseArgs(argv: string[]): CliArgs {
 function usage(): string {
   return [
     'Usage:',
-    '  npm run gen-scene --name <SceneName> --entry-frame <FrameName> \\',
+    '  npx atelier gen-scene --name <SceneName> --entry-frame <FrameName> \\',
     '    [--entry-state <state>] [--frames a,b] [--description "..."] \\',
     '    [--category <value>] [--tags a,b] [--output <path>] [--model <id>]',
     '',
     'Example:',
-    '  npm run gen-scene --name Checkout --entry-frame ExampleProductList --frames ExampleProductList,StatusCard',
+    '  npx atelier gen-scene --name Checkout --entry-frame ExampleProductList --frames ExampleProductList,StatusCard',
   ].join('\n')
 }
 

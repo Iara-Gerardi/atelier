@@ -1,6 +1,7 @@
 import { atelierDir } from '../layout'
 import path from 'node:path'
-import { chromium, type Browser, type Page } from 'playwright'
+import type { Browser, Page } from 'playwright'
+import { launchChromium } from '../browser'
 import { scanProject } from './scan'
 import { dependencyFingerprint } from './impact'
 import { hash } from './source'
@@ -99,7 +100,7 @@ export async function runFrameCoverage(options: { rootDir?: string; url: string;
     if (provenance.fingerprint !== graph.fingerprint) throw new Error('Instrumented preview source does not match the scanned project. Use the matching checkout and retry.')
   }
   await checkServer()
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchChromium('Frame coverage')
   const receipts: CoverageReceipt[] = []
   try {
     for (const plan of options.plans) {

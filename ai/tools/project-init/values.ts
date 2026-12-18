@@ -18,8 +18,15 @@ export interface Resolved { value: string; source: 'public' | 'synthetic'; ref?:
 const images = /\.(?:jpe?g|png|gif|webp|avif|svg)$/i
 const videos = /\.(?:mp4|webm|mov)$/i
 const audios = /\.(?:mp3|wav|ogg|m4a)$/i
-// Bundled assets live next to this module (CommonJS under tsx, ESM under Vitest or a build).
-const placeholderDir = path.join(typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url)), 'placeholders')
+// Bundled assets live next to this module in a checkout, and in dist/placeholders/ in the
+// package (the compiled module sits in dist/ or dist/chunks/).
+const placeholderDir = (() => {
+  let dir = path.dirname(fileURLToPath(import.meta.url))
+  for (let up = 0; up < 3; up++, dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, 'placeholders', 'placeholder.svg'))) return path.join(dir, 'placeholders')
+  }
+  return path.join(path.dirname(fileURLToPath(import.meta.url)), 'placeholders')
+})()
 const assetFor = (suffix: string) => {
   const ext = /\.([a-z0-9]+)$/i.exec(suffix)?.[1]?.toLowerCase()
   if (ext === 'jpeg') return 'placeholder.jpg'

@@ -7,7 +7,7 @@ import { posix } from '../project-graph/source'
 
 /**
  * Prints a frame module from a FramePlan. Each state is a typed props object
- * (`satisfies ComponentProps<typeof Preview>`, so excess and union-member checks
+ * (`satisfies React.ComponentProps<typeof Preview>`, so excess and union-member checks
  * apply) plus an exported, serializable `scenarios` entry the runtime reads.
  */
 
@@ -72,12 +72,11 @@ export function emitFrame(plan: FramePlan, options: { name: string; frameFile: s
   })
 
   const component = plan.exported === 'default' ? 'Preview' : `{ ${plan.exported} as Preview }`
-  lines.push("import type { ComponentProps } from 'react'")
   lines.push(`import ${component} from ${JSON.stringify(relativeImport(frameFile, root, plan.file))}`)
   for (const item of [...imports.values()].sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : a.local < b.local ? -1 : 1)) {
     lines.push(item.name === 'default' ? `import ${item.local} from ${JSON.stringify(item.from)}` : `import { ${item.name === item.local ? item.name : item.name + ' as ' + item.local} } from ${JSON.stringify(item.from)}`)
   }
-  lines.push('', 'type Props = ComponentProps<typeof Preview>', '')
+  lines.push('', '// React is the global type namespace from @types/react; no runtime import is needed.', 'type Props = React.ComponentProps<typeof Preview>', '')
   lines.push('export const meta = ' + JSON.stringify({ name: options.name, category: 'Auto', variants: plan.axes }))
   lines.push('', '/** Scenario per state: props with provenance, contexts, network expectations, steps and assertions. See atelier/generated/init.json. */')
   lines.push('export const scenarios = {')

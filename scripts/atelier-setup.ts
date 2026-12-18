@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { parseArgs } from 'node:util'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { atelierDir } from '../ai/tools/layout'
 import path from 'node:path'
@@ -28,63 +29,42 @@ const PROVIDER_DEFAULTS: Record<string, ProviderDefaults> = {
   },
 }
 
-function parseArgs(argv: string[]): SetupArgs {
-  const parsed: SetupArgs = {}
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i]
-    if (token === '--force') {
-      parsed.force = true
-      continue
-    }
-    const next = argv[i + 1]
-    if (!token.startsWith('--') || !next) continue
-    switch (token) {
-      case '--provider':
-        parsed.provider = next
-        i += 1
-        break
-      case '--model':
-        parsed.model = next
-        i += 1
-        break
-      case '--api-key-env':
-        parsed.apiKeyEnv = next
-        i += 1
-        break
-      default:
-        break
-    }
-  }
-
-  if (!parsed.provider && typeof process.env.npm_config_provider === 'string') {
-    parsed.provider = process.env.npm_config_provider
-  }
-  if (!parsed.model && typeof process.env.npm_config_model === 'string') {
-    parsed.model = process.env.npm_config_model
-  }
-  if (!parsed.apiKeyEnv && typeof process.env.npm_config_api_key_env === 'string') {
-    parsed.apiKeyEnv = process.env.npm_config_api_key_env
-  }
-
-  return parsed
+function readArgs(argv: string[]): SetupArgs {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      provider: { type: 'string' },
+      model: { type: 'string' },
+      'api-key-env': { type: 'string' },
+      force: { type: 'boolean' },
+      root: { type: 'string' },
+    },
+  })
+  return { provider: values.provider, model: values.model, apiKeyEnv: values['api-key-env'], force: values.force }
 }
 
 function usage(): string {
   return [
-    'Configure the AI provider Atelier uses for frame/scene generation.',
+    'Configure the AI provider Atelier uses for model-assisted discovery and generation.',
     '',
     'Usage:',
-    '  npm run atelier:setup --provider <gateway|openai|anthropic|google> [--model <id>] [--api-key-env <ENV>] [--force]',
+    '  npx atelier setup --provider <gateway|openai|anthropic|google> [--model <id>] [--api-key-env <ENV>] [--force]',
     '',
     'Examples:',
-    '  npm run atelier:setup --provider gateway',
-    '  npm run atelier:setup --provider anthropic --model claude-3-7-sonnet',
+    '  npx atelier setup --provider gateway',
+    '  npx atelier setup --provider anthropic --model claude-3-7-sonnet',
   ].join('\n')
 }
 
 async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2))
-  const provider = args.provider ?? 'gateway'
+  const args = readArgs(process.argv.slice(2))
+  // Writing a config is a consent decision: never pick a provider implicitly.
+  const provider = args.provider
+  if (!provider) {
+    console.error(usage())
+    process.exitCode = 2
+    return
+  }
   const defaults = PROVIDER_DEFAULTS[provider]
   if (!defaults) {
     console.error(`Unknown provider "${provider}".`)
@@ -99,7 +79,7 @@ async function main(): Promise<void> {
     apiKeyEnv: args.apiKeyEnv ?? defaults.apiKeyEnv,
   }
 
-  const rootDir = process.cwd()
+  const rootDir = path.resolve(process.env.ATELIER_ROOT || process.cwd())
   const configDir = atelierDir(rootDir)
   const configPath = path.resolve(configDir, 'ai.config.json')
 
@@ -118,15 +98,15 @@ async function main(): Promise<void> {
   console.log(`Next steps:`)
   console.log(`  1. Set ${config.apiKeyEnv} in your environment (e.g. .env.local).`)
   if (defaults.pkg) {
-    console.log(`  2. Install the provider SDK: npm install ${defaults.pkg}`)
+    console.log(`  2. Install the AI SDK and the provider: npm install -D ai ${defaults.pkg}`)
   } else {
-    console.log(`  2. The gateway needs no extra install — it ships with Atelier.`)
+    console.log(`  2. Install the AI SDK: npm install -D ai`)
   }
-  console.log(`  3. Generate: npm run gen-frame --src <Component> or npm run gen-scene --name <Scene> --entry-frame <Frame>`)
+  console.log(`  3. Run model-assisted discovery: npx atelier init, or generate: npx atelier gen-frame --src <file>`)
 }
 
 main().catch((error) => {
   const message = error instanceof Error ? error.message : String(error)
-  console.error(`atelier:setup failed: ${message}`)
+  console.error(`atelier setup failed: ${message}`)
   process.exitCode = 1
 })

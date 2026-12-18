@@ -2,11 +2,8 @@
   "mcpServers": {
     "atelier": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["tsx", "scripts/atelier-mcp/index.ts"],
-      "env": {
-        "ATELIER_URL": "http://localhost:5173"
-      }
+      "command": "node",
+      "args": ["bin/atelier.mjs", "mcp"]
     }
   }
 }

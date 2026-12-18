@@ -1,47 +1,21 @@
 #!/usr/bin/env node
+// Launcher for the `atelier` CLI. Installed packages run the compiled ESM in
+// dist/. A source checkout (scripts/ present, not shipped in the tarball) runs
+// the TypeScript sources through tsx, in this same process, so both paths
+// execute identical ESM code. ATELIER_CLI=dist forces the compiled build.
 import { existsSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const pkgRoot = path.resolve(__dirname, '..')
+const source = fileURLToPath(new URL('../scripts/cli.ts', import.meta.url))
+const dist = fileURLToPath(new URL('../dist/cli.js', import.meta.url))
 
-const COMMANDS = {
-  init: 'atelier-init.ts',
-  preview: null,
-  scan: 'atelier-scan.ts',
-  coverage: 'atelier-coverage.ts',
-  catalog: 'atelier-catalog.ts',
-  setup: 'atelier-setup.ts',
-  mcp: 'atelier-mcp/index.ts',
-  'gen-frame': 'generate-frame.ts',
-  'gen-scene': 'generate-scene.ts',
-  'gen-states': 'generate-states.ts',
+if (existsSync(source) && process.env.ATELIER_CLI !== 'dist') {
+  const { register } = await import('tsx/esm/api')
+  register()
+  await import(pathToFileURL(source).href)
+} else if (existsSync(dist)) {
+  await import(pathToFileURL(dist).href)
+} else {
+  console.error('atelier: the package is not built (dist/cli.js is missing). Run `npm run build` in the Atelier checkout.')
+  process.exitCode = 1
 }
-
-const [subcommand, ...rest] = process.argv.slice(2)
-const supported = Object.hasOwn(COMMANDS, subcommand)
-
-if (!supported) {
-  console.log('Atelier CLI')
-  console.log('')
-  console.log('Usage: atelier <command> [options]')
-  console.log('')
-  console.log('Commands:', Object.keys(COMMANDS).join(', '))
-  process.exit(subcommand && subcommand !== '--help' && subcommand !== '-h' ? 1 : 0)
-}
-
-const config = path.join(pkgRoot, 'dist/preview/config.mjs')
-const baseArgs = subcommand === 'preview'
-  ? [
-      fileURLToPath(new URL('bin/vite.js', import.meta.resolve('vite/package.json'))),
-      '--config',
-      existsSync(config) ? config : path.join(pkgRoot, 'vite.atelier.config.ts'),
-    ]
-  : ['--import', import.meta.resolve('tsx'), path.join(pkgRoot, 'scripts', COMMANDS[subcommand])]
-const result = spawnSync(process.execPath, [...baseArgs, ...rest], {
-  stdio: 'inherit',
-  cwd: process.cwd(),
-})
-process.exit(result.status ?? 1)

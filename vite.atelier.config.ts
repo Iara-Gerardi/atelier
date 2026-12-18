@@ -1,25 +1,35 @@
-import { defineConfig, loadConfigFromFile, loadEnv, normalizePath, searchForWorkspaceRoot } from 'vite'
+import { defineConfig, loadEnv, normalizePath, searchForWorkspaceRoot } from 'vite'
 import { atelierDir, readPath } from './ai/tools/layout'
 import ts from 'typescript'
 import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/postcss'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
 import type { RegistryEntry } from './.atelier/registry/types'
-import { buildAliases, parseAtelierConfig, resolveConfig, writeTsconfigPaths } from './.atelier/config'
+import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
+import { loadAtelierConfig } from './.atelier/config/load'
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
 import { scanOnChangePlugin } from './ai/tools/project-graph/scan-plugin'
+import { createTsconfigResolver } from './ai/tools/tsconfig'
+import { packageRoot } from './ai/tools/package'
 
-import { fileURLToPath } from 'node:url'
-const configDir = path.dirname(fileURLToPath(import.meta.url))
-const WORKBENCH_DIR = existsSync(path.join(configDir, '.atelier/index.html'))
-  ? path.join(configDir, '.atelier')
-  : path.resolve(configDir, '../../.atelier')
+/** Package root: the repo in development, `node_modules/@iaragerardi/atelier` when installed. */
+const PACKAGE_DIR = packageRoot()
+const WORKBENCH_DIR = path.join(PACKAGE_DIR, '.atelier')
+/** Workbench stylesheets compiled at pack time (Tailwind is not a runtime dependency). */
+const PREBUILT_CSS_DIR = path.join(PACKAGE_DIR, 'dist/workbench')
 const SHIMS_DIR = path.join(WORKBENCH_DIR, 'shims')
-const PREVIEW_URL = '/.atelier/index.html'
+export const PREVIEW_URL = '/.atelier/index.html'
 const PREVIEW_FILE = path.join(WORKBENCH_DIR, 'index.html')
 const STYLES_ALIAS = 'atelier:styles'
+const VARIANTS_ID = 'atelier:variants'
+/** Public scene runtime (`@iaragerardi/atelier/scene`), always the workbench's own module instance. */
+const SCENE_ENTRY = path.join(WORKBENCH_DIR, 'SceneActionContext.tsx')
+
+/** Project root: set by the CLI (`--root` or the nearest package.json), else the working directory. */
+function projectRoot(): string {
+  return path.resolve(process.env.ATELIER_ROOT || process.cwd())
+}
 
 /**
  * Aliases for the built-in Next.js module shims. Only registered when
@@ -103,19 +113,52 @@ function nextFontsPlugin(): Plugin {
   }
 }
 
-function workbenchPlugin(installed: boolean, globalCss: string | null): Plugin {
+function stripQuery(id: string): string {
+  return id.replace(/[?#].*$/, '')
+}
+
+function isInside(file: string, dir: string): boolean {
+  const relative = path.relative(dir, file)
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+/**
+ * Serves the workbench and wires it to the project:
+ * - `./variants` imported by workbench files (and the `atelier:variants` id)
+ *   resolve to the project's `atelier/variants.ts` when it exists. `enforce:
+ *   'pre'` is required: otherwise Vite's own resolver answers the relative
+ *   import with the package's file first.
+ * - Workbench stylesheets resolve to the prebuilt copies in `dist/workbench`
+ *   when installed, so the chrome never depends on the host's CSS pipeline.
+ * - `/` redirects to the workbench page, so the URL Vite prints works.
+ */
+export function workbenchPlugin(root: string, installed: boolean, globalCss: string | null): Plugin {
+  const workbench = normalizePath(WORKBENCH_DIR)
+  const projectVariants = () => {
+    const registry = readPath(root, 'variants.ts')
+    return existsSync(registry) && path.resolve(registry) !== path.join(WORKBENCH_DIR, 'variants.ts') ? registry : null
+  }
   return {
     name: 'atelier-workbench',
+    enforce: 'pre',
     resolveId(id, importer) {
-      if (id === './variants' && importer?.startsWith(normalizePath(WORKBENCH_DIR))) {
-        const registry = readPath(process.cwd(), 'variants.ts')
-        if (existsSync(registry) && registry !== path.join(WORKBENCH_DIR, 'variants.ts')) return '\0atelier:variants'
+      const from = importer ? stripQuery(importer) : undefined
+      if (id === VARIANTS_ID || (id === './variants' && from?.startsWith(workbench + '/'))) {
+        if (projectVariants()) return '\0' + VARIANTS_ID
+        if (id === VARIANTS_ID) return path.join(WORKBENCH_DIR, 'variants.ts')
       }
       if (id === STYLES_ALIAS && !globalCss) return '\0' + STYLES_ALIAS
+      if (installed && from?.startsWith(workbench + '/') && /\.css(?:$|\?)/.test(id) && (id.startsWith('.') || id.startsWith('/'))) {
+        const absolute = id.startsWith('/') ? path.resolve(stripQuery(id)) : path.resolve(path.dirname(from), stripQuery(id))
+        if (isInside(absolute, WORKBENCH_DIR)) {
+          const prebuilt = path.join(PREBUILT_CSS_DIR, path.relative(WORKBENCH_DIR, absolute))
+          if (existsSync(prebuilt)) return prebuilt
+        }
+      }
     },
     load(id) {
-      if (id === '\0atelier:variants') {
-        const registry = normalizePath(readPath(process.cwd(), 'variants.ts'))
+      if (id === '\0' + VARIANTS_ID) {
+        const registry = normalizePath(projectVariants() ?? path.join(WORKBENCH_DIR, 'variants.ts'))
         return [
           'import { variantAxes } from ' + JSON.stringify(registry),
           'export { variantAxes }',
@@ -126,6 +169,14 @@ function workbenchPlugin(installed: boolean, globalCss: string | null): Plugin {
       if (id === '\0' + STYLES_ALIAS) return 'export {}'
     },
     configureServer(server) {
+      // The workbench is the only page: send `/` (the URL Vite prints) there.
+      server.middlewares.use((req, res, next) => {
+        const [pathname, query] = (req.url ?? '').split('?')
+        if (pathname !== '/' && pathname !== '/index.html') return next()
+        res.statusCode = 302
+        res.setHeader('Location', PREVIEW_URL + (query ? '?' + query : ''))
+        res.end()
+      })
       if (installed) {
         const html = readFileSync(PREVIEW_FILE, 'utf8')
         server.middlewares.use(async (req, res, next) => {
@@ -166,31 +217,72 @@ function workbenchPlugin(installed: boolean, globalCss: string | null): Plugin {
   }
 }
 
+/**
+ * Restart the dev server when `atelier.config.*` (or a file it imports) changes,
+ * so edits such as a new port or alias apply without a manual restart.
+ */
+function configWatchPlugin(files: string[]): Plugin {
+  const watched = new Set(files.map(file => path.resolve(file)))
+  return {
+    name: 'atelier-config-watch',
+    apply: 'serve',
+    configureServer(server) {
+      if (!watched.size) return
+      server.watcher.add([...watched])
+      let restarting = false
+      const onChange = (file: string) => {
+        if (restarting || !watched.has(path.resolve(file))) return
+        restarting = true
+        server.config.logger.info('[atelier] atelier.config changed, restarting the preview', { timestamp: true })
+        void server.restart().catch(error => server.config.logger.error(`[atelier] restart failed: ${String(error)}`))
+      }
+      server.watcher.on('change', onChange)
+      server.watcher.on('unlink', onChange)
+    },
+  }
+}
+
+/**
+ * Fallback resolver for imports the host's tsconfig can resolve but plain
+ * aliases cannot (`baseUrl` imports, multiple `paths` targets, exact entries).
+ * Runs after Vite's own resolver, so it only sees otherwise-unresolvable ids.
+ */
+function tsconfigPathsPlugin(root: string): Plugin {
+  const resolve = createTsconfigResolver(root)
+  return {
+    name: 'atelier-tsconfig-paths',
+    resolveId(id, importer) {
+      if (!importer || id.startsWith('.') || id.startsWith('/') || id.startsWith('\0') || /^[\w-]+:/.test(id)) return
+      const from = stripQuery(importer)
+      if (from.includes('/node_modules/') || !path.isAbsolute(from)) return
+      return resolve(id, from)
+    },
+  }
+}
+
 export default defineConfig(async (env) => {
-  const root = process.cwd()
-  const installed = path.join(root, '.atelier') !== WORKBENCH_DIR
-  const configPath = path.join(root, 'atelier.config.ts')
-  // loadConfigFromFile types its result as a Vite config; validate it as an Atelier config instead.
-  const loaded = existsSync(configPath) ? await loadConfigFromFile(env, configPath, root) : null
-  const atelier = resolveConfig(loaded ? parseAtelierConfig(loaded.config, configPath) : undefined, root)
+  const root = projectRoot()
+  const installed = path.resolve(root, '.atelier') !== WORKBENCH_DIR
+  const { config: atelier, file: configFile, dependencies } = await loadAtelierConfig(root)
+  // Scanning before `atelier init` would create atelier/generated/* in a project that has not opted in.
+  const scanOnChange = atelier.scanOnChange && existsSync(atelierDir(root))
 
   return {
     root,
     plugins: [
       atelier.nextShims && nextFontsPlugin(),
-      renderCoveragePlugin(root), scanOnChangePlugin(root, atelier.scanOnChange), react(),
-      tsconfigSyncPlugin(atelier), workbenchPlugin(installed, atelier.globalCss),
+      workbenchPlugin(root, installed, atelier.globalCss),
+      renderCoveragePlugin(root), scanOnChangePlugin(root, scanOnChange), react(),
+      tsconfigSyncPlugin(atelier), configWatchPlugin(configFile ? [configFile, ...dependencies.filter(dep => !dep.includes('/node_modules/'))] : []),
+      tsconfigPathsPlugin(root),
     ],
-    css: {
-      postcss: {
-        plugins: [tailwindcss],
-      },
-    },
+    // CSS: the host's own PostCSS config (e.g. Tailwind) applies to its styles.
     define: envDefine(env.mode, root, atelier.envPrefixes),
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: [
         { find: '/.atelier/main.tsx', replacement: path.join(WORKBENCH_DIR, 'main.tsx') },
+        { find: /^@iaragerardi\/atelier\/scene$/, replacement: SCENE_ENTRY },
         { find: 'atelier:project', replacement: atelierDir(root) },
         { find: 'atelier:oldframes', replacement: path.join(root, '.atelier/frames') },
         { find: 'atelier:oldscenes', replacement: path.join(root, '.atelier/scenes') },
@@ -201,14 +293,17 @@ export default defineConfig(async (env) => {
         ...buildAliases(atelier),
       ],
     },
+    optimizeDeps: {
+      exclude: ['@iaragerardi/atelier'],
+    },
     build: {
       rollupOptions: {
         input: PREVIEW_FILE,
       },
     },
     server: {
+      // Localhost only unless the user passes --host explicitly.
       port: atelier.port,
-      open: PREVIEW_URL,
       fs: { allow: [searchForWorkspaceRoot(root), WORKBENCH_DIR] },
     },
   }
