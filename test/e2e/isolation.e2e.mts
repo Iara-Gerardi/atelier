@@ -151,7 +151,7 @@ describe('keyboard (A16, A17)', () => {
     const { page, context } = await wb.open('?mode=canvas&frame=AuditLocale&state=default')
     try {
       assert.equal(await page.locator('main').count(), 1)
-      const cell = page.getByRole('button', { name: 'AuditStorage · seeded' })
+      const cell = page.getByRole('button', { name: 'AuditStorage · seeded · en' })
       await cell.waitFor({ timeout: 20000 })
       await cell.focus()
       await page.keyboard.press('Enter')
