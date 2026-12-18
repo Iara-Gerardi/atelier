@@ -1,6 +1,7 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { chromium, type Browser, type Page } from 'playwright'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import type { McpServer as McpServerType } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { Browser, Page } from 'playwright'
 import { z } from 'zod'
 import { generateFrameInputSchema, runGenerateFrame } from '../../ai/tools/generate-frame'
 import { generateSceneInputSchema, runGenerateScene } from '../../ai/tools/generate-scene'
@@ -13,9 +14,30 @@ import { buildFrameCatalog } from '../../ai/tools/scene-generator/infer'
 import { scanProject } from '../../ai/tools/project-graph/scan'
 import { coveragePlanSchema } from '../../ai/tools/project-graph/coverage'
 import { runFrameCoverage } from '../../ai/tools/project-graph/capture'
+import { launchChromium } from '../../ai/tools/browser'
+import { loadOptional } from '../../ai/tools/optional'
+import { packageVersion } from '../../ai/tools/package'
+import { resolvePreviewOrigin, workbenchUrl } from '../../ai/tools/preview-target'
+import { loadAtelierConfig } from '../../.atelier/config/load'
 
-const ATELIER_URL = process.env.ATELIER_URL ?? 'http://localhost:5173'
-const REGISTRY_URL = `${ATELIER_URL}/api/registry`
+const { values: cliOptions } = parseArgs({
+  args: process.argv.slice(2),
+  options: { url: { type: 'string' }, root: { type: 'string' } },
+})
+const ROOT = path.resolve(cliOptions.root ?? process.env.ATELIER_ROOT ?? process.cwd())
+
+let configuredPort: number | undefined
+/**
+ * Where the preview runs: --url, ATELIER_URL, the URL a running
+ * `atelier preview` recorded, then the port from atelier.config.ts. Resolved on
+ * every call, so the preview may be started after the MCP server.
+ */
+async function previewOrigin(): Promise<string> {
+  if (configuredPort === undefined) {
+    configuredPort = await loadAtelierConfig(ROOT).then(({ config }) => config.port, () => 5173)
+  }
+  return resolvePreviewOrigin(ROOT, { url: cliOptions.url, port: configuredPort })
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -38,12 +60,12 @@ interface FrameInfo {
 
 async function fetchFrames(): Promise<{ frames: FrameInfo[]; live: boolean }> {
   try {
-    const res = await fetch(REGISTRY_URL, { signal: AbortSignal.timeout(2000) })
+    const res = await fetch(`${await previewOrigin()}/api/registry`, { signal: AbortSignal.timeout(2000) })
     if (res.ok) return { frames: (await res.json()) as FrameInfo[], live: true }
   } catch {
     // Preview not running: fall back to parsing the frame files.
   }
-  const catalog = await buildFrameCatalog(process.cwd())
+  const catalog = await buildFrameCatalog(ROOT)
   return {
     live: false,
     frames: catalog.map((entry) => ({
@@ -64,19 +86,17 @@ function findFrame(frames: FrameInfo[], name: string): FrameInfo {
   return frame
 }
 
-const STATIC_NOTE = '(static parse: start `npm run preview` for categories, tags and state descriptions)'
+const STATIC_NOTE = '(static parse: start `npx atelier preview` for categories, tags and state descriptions)'
 
 // ---------------------------------------------------------------------------
-// Playwright browser (lazy, shared)
+// Playwright browser (optional peer, lazy, shared)
 // ---------------------------------------------------------------------------
 
 let browser: Browser | null = null
 let activePage: Page | null = null
 
 async function getPage(): Promise<Page> {
-  if (!browser) {
-    browser = await chromium.launch({ headless: true })
-  }
+  if (!browser) browser = await launchChromium('navigate_to_frame')
   if (!activePage || activePage.isClosed()) {
     activePage = await browser.newPage()
     await activePage.setViewportSize({ width: 1280, height: 800 })
@@ -84,31 +104,59 @@ async function getPage(): Promise<Page> {
   return activePage
 }
 
-process.on('exit', () => { browser?.close() })
-process.on('SIGINT', () => { browser?.close(); process.exit(0) })
-process.on('SIGTERM', () => { browser?.close(); process.exit(0) })
+async function shutdown(code = 0): Promise<never> {
+  await browser?.close().catch(() => {})
+  process.exit(code)
+}
+process.on('SIGINT', () => void shutdown(130))
+process.on('SIGTERM', () => void shutdown(143))
+process.on('SIGHUP', () => void shutdown(129))
 
-async function navigateToFrame(frame: string, state: string): Promise<void> {
+interface FrameCapture {
+  url: string
+  screenshot: string
+  errors: string[]
+  text: string
+}
+
+/**
+ * Open a frame state in the workbench and capture what an agent needs to
+ * judge it: a PNG of the viewport, page errors, and the visible text of every
+ * document (frames may render inside their own iframe).
+ */
+async function captureFrame(frame: string, state: string): Promise<FrameCapture> {
   const page = await getPage()
-  const url = `${ATELIER_URL}/?frame=${encodeURIComponent(frame)}&state=${encodeURIComponent(state)}`
-  await page.goto(url, { waitUntil: 'networkidle' })
+  const errors: string[] = []
+  const onError = (error: Error) => errors.push(error.message)
+  const onConsole = (message: { type(): string; text(): string }) => { if (message.type() === 'error') errors.push(message.text()) }
+  page.on('pageerror', onError)
+  page.on('console', onConsole)
+  try {
+    const url = workbenchUrl(await previewOrigin(), { frame, state })
+    const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 })
+    if (!response || response.status() >= 400) throw new Error(`The workbench answered ${response?.status() ?? 'nothing'} at ${url}.`)
+    await page.waitForTimeout(300)
+    const texts = await Promise.all(page.frames().map(item => item.locator('body').innerText({ timeout: 2000 }).catch(() => '')))
+    const screenshot = (await page.screenshot({ type: 'png' })).toString('base64')
+    return { url, screenshot, errors, text: texts.filter(Boolean).join('\n---\n').slice(0, 4000) }
+  } finally {
+    page.off('pageerror', onError)
+    page.off('console', onConsole)
+  }
 }
 
 // ---------------------------------------------------------------------------
 // MCP Server
 // ---------------------------------------------------------------------------
 
-const server = new McpServer({
-  name: 'atelier',
-  version: '0.1.0',
-})
+function registerTools(server: McpServerType): void {
 
 server.tool(
   'scan_project',
   'Scan source symbols and Atelier contracts deterministically. Return changed files, affected frames/scenes/actions/mocks/variants and coverage drift. check=true is read-only; check=false refreshes generated graph and feature usages. Optional Jev review is cached by dependency fingerprint.',
   { check: z.boolean().default(true), review: z.boolean().default(false), reviewModel: z.string().optional() },
   async input => {
-    const result = await runProjectScan(input)
+    const result = await runProjectScan({ ...input, rootDir: ROOT })
     return { content: [{ type: 'text', text: JSON.stringify({ drift: result.drift, ...result.report }, null, 2) }] }
   },
 )
@@ -118,7 +166,7 @@ server.tool(
   'Explain which declared features use a frame, with directed source paths and static provenance. Does not infer feature ownership or navigation from imports.',
   { frame: z.string() },
   async ({ frame }) => {
-    const graph = scanProject()
+    const graph = scanProject(ROOT)
     const entry = graph.frames.find(item => item.name === frame)
     if (!entry) throw new Error(`Unknown frame ${frame}`)
     return { content: [{ type: 'text', text: JSON.stringify({ frame: entry, usages: graph.usages.filter(use => use.frame === entry.id) }, null, 2) }] }
@@ -130,8 +178,8 @@ server.tool(
   'Execute frame states in isolated browser contexts and record branch evidence plus explicit visible/text assertions. Requires an instrumented local preview (ATELIER_COVERAGE=1). Does not equate branch coverage with complete visual-state coverage.',
   { plans: z.array(coveragePlanSchema).min(1) },
   async ({ plans }) => {
-    const receipts = await runFrameCoverage({ url: ATELIER_URL, plans })
-    await runProjectScan()
+    const receipts = await runFrameCoverage({ rootDir: ROOT, url: await previewOrigin(), plans })
+    await runProjectScan({ rootDir: ROOT })
     return { content: [{ type: 'text', text: JSON.stringify(receipts, null, 2) }] }
   },
 )
@@ -140,7 +188,7 @@ server.tool(
 
 server.tool(
   'list_frames',
-  'List registered Atelier frames with their states. Works without the preview (static parse); with `npm run preview` running it also returns categories, tags and state descriptions.',
+  'List registered Atelier frames with their states. Works without the preview (static parse); with `npx atelier preview` running it also returns categories, tags and state descriptions.',
   {
     category: z.string().optional().describe('Filter by category name (case-sensitive)'),
     tag: z.string().optional().describe('Filter by tag (case-sensitive)'),
@@ -163,7 +211,7 @@ server.tool(
 
 server.tool(
   'get_frame_info',
-  "Inspect one frame's states and metadata. Works without the preview (static parse); descriptions need `npm run preview` running.",
+  "Inspect one frame's states and metadata. Works without the preview (static parse); descriptions need `npx atelier preview` running.",
   {
     frame: z.string().describe('Exact frame name (meta.name, e.g. "Badge", "ExampleSearchTab")'),
   },
@@ -189,22 +237,33 @@ server.tool(
 
 server.tool(
   'navigate_to_frame',
-  'Open a frame state in the live Atelier preview (headless browser) for visual checks. Requires `npm run preview` running.',
+  'Open a frame state in the running Atelier preview (headless Chromium) and return a screenshot, page errors and the rendered text. Requires `npx atelier preview` running and the optional `playwright` package.',
   {
     frame: z.string().describe('Exact frame name'),
     state: z.string().describe('State key to activate'),
   },
   async ({ frame, state }) => {
-    const res = await fetch(REGISTRY_URL).catch(() => null)
-    if (!res?.ok) throw new Error(`Atelier preview is not reachable at ${ATELIER_URL}. Start it with \`npm run preview\`.`)
+    const origin = await previewOrigin()
+    const res = await fetch(`${origin}/api/registry`, { signal: AbortSignal.timeout(5000) }).catch(() => null)
+    if (!res?.ok) throw new Error(`Atelier preview is not reachable at ${origin}. Start it with \`npx atelier preview\`, or pass --url / ATELIER_URL.`)
     const entry = findFrame((await res.json()) as FrameInfo[], frame)
     if (!(state in entry.states)) {
       const available = Object.keys(entry.states).join(', ')
       throw new Error(`State "${state}" not found in "${frame}". Available: ${available}`)
     }
-    await navigateToFrame(frame, state)
+    const capture = await captureFrame(frame, state)
+    const summary = [
+      `Opened ${frame} / ${state} at ${capture.url}`,
+      capture.errors.length ? `Errors:\n${capture.errors.map(error => `  - ${error}`).join('\n')}` : 'Errors: none',
+      '',
+      'Rendered text:',
+      capture.text || '(no text)',
+    ].join('\n')
     return {
-      content: [{ type: 'text', text: `Navigated to ${frame} / ${state}` }],
+      content: [
+        { type: 'text', text: summary },
+        { type: 'image', data: capture.screenshot, mimeType: 'image/png' },
+      ],
     }
   }
 )
@@ -226,7 +285,7 @@ server.tool(
     model: generateFrameInputSchema.shape.model,
   },
   async (input) => {
-    const result = await runGenerateFrame(input, { rootDir: process.cwd(), calledFrom: 'mcp' })
+    const result = await runGenerateFrame(input, { rootDir: ROOT, calledFrom: 'mcp' })
     const header = [
       `Mode: ${result.mode}`,
       `Output path: ${result.outputPath}`,
@@ -271,7 +330,7 @@ server.tool(
         componentName: normalizedComponentName,
         componentPath,
       },
-      { rootDir: process.cwd(), calledFrom: 'mcp' }
+      { rootDir: ROOT, calledFrom: 'mcp' }
     )
 
     const header = [
@@ -306,7 +365,7 @@ server.tool(
   },
   async (input) => {
     const result = await runGenerateStateManifest(input, {
-      rootDir: process.cwd(),
+      rootDir: ROOT,
       calledFrom: 'mcp',
     })
     const header = [
@@ -343,7 +402,7 @@ server.tool(
     model: generateSceneInputSchema.shape.model,
   },
   async (input) => {
-    const result = await runGenerateScene(input, { rootDir: process.cwd(), calledFrom: 'mcp' })
+    const result = await runGenerateScene(input, { rootDir: ROOT, calledFrom: 'mcp' })
     const header = [
       `Mode: ${result.mode}`,
       `Output path: ${result.outputPath}`,
@@ -361,17 +420,26 @@ server.tool(
   }
 )
 
+}
+
 // ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
-  const transport = new StdioServerTransport()
-  await server.connect(transport)
+  type Sdk = typeof import('@modelcontextprotocol/sdk/server/mcp.js')
+  type Stdio = typeof import('@modelcontextprotocol/sdk/server/stdio.js')
+  const { McpServer } = await loadOptional<Sdk>('@modelcontextprotocol/sdk/server/mcp.js', 'atelier mcp', ROOT)
+  const { StdioServerTransport } = await loadOptional<Stdio>('@modelcontextprotocol/sdk/server/stdio.js', 'atelier mcp', ROOT)
+  const server = new McpServer({ name: 'atelier', version: packageVersion() })
+  registerTools(server)
+  await server.connect(new StdioServerTransport())
+  // The host closes stdin to stop a stdio server.
+  process.stdin.on('end', () => void shutdown())
 }
 
 main().catch((error) => {
   const message = error instanceof Error ? error.message : String(error)
-  console.error(`atelier-mcp failed: ${message}`)
+  console.error(`atelier mcp failed: ${message}`)
   process.exitCode = 1
 })

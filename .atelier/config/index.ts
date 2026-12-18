@@ -6,62 +6,19 @@
  * never import from here — it would pull filesystem APIs into the bundle.
  *
  * The user-facing config lives at the project root in `atelier.config.ts` and
- * is authored with {@link defineAtelierConfig}. Everything is optional: an
- * empty config resolves to defaults that match the reference layout
- * (`@` → project root, frames under `atelier/frames`, mocks under
- * `atelier/mocks`, `app/globals.css`).
+ * is authored with {@link defineAtelierConfig} (`./define.ts`, published as
+ * `@iaragerardi/atelier/config`). Everything is optional: an empty config
+ * resolves to defaults that follow the project (aliases from the host
+ * tsconfig `paths`, frames under `<atelierDir>/frames`, mocks under
+ * `<atelierDir>/mocks`, `<sourceDir>/app/globals.css`), where `atelierDir` is
+ * `atelier/` or `src/atelier/`.
  */
 import { atelierDir, readPath, sourceDir } from '../../ai/tools/layout'
+import { readHostTsconfig } from '../../ai/tools/tsconfig'
+import type { AtelierUserConfig } from './define'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
-
-/** User-authored config. Every field is optional. */
-export interface AtelierUserConfig {
-  /**
-   * Import-alias prefixes mapped to a path relative to the project root.
-   * These mirror the host `tsconfig.json` `paths` so mocks and source resolve
-   * identically in the preview. Default: `{ '@': '.' }`.
-   */
-  alias?: Record<string, string>
-  /**
-   * Directory (relative to project root) that holds mock files. Any file here
-   * that is **not** a `*.frame.tsx` / `*.scene.tsx` mirrors the source module
-   * at the same relative path: `<mocksDir>/lib/api.ts` intercepts
-   * `@/lib/api`. Default: `atelier/mocks`.
-   */
-  mocksDir?: string
-  /**
-   * Directory (relative to project root) that holds frame files
-   * (`*.frame.tsx`). Frames are previews, not mocks, so they live apart from
-   * the mirrored mocks. Default: `atelier/frames`.
-   */
-  framesDir?: string
-  /**
-   * Re-run the project scan (graph, impact report, contract checks) whenever a
-   * relevant file changes while the preview runs. Can also be disabled with
-   * `ATELIER_SCAN=0`. Default: `true`.
-   */
-  scanOnChange?: boolean
-  /**
-   * Global stylesheet imported once before any frame renders, relative to the
-   * project root. Set to `false` to disable. Default: `app/globals.css`.
-   */
-  globalCss?: string | false
-  /** Dev server port. Default: `5173`. */
-  port?: number
-  /**
-   * Enable the built-in Next.js module shims (`next/navigation`, `next/link`,
-   * `next/image`, `next/headers`) so client components that import them render
-   * in the Vite preview. Default: `true`.
-   */
-  nextShims?: boolean
-  /**
-   * Environment-variable prefixes exposed to the preview via `process.env.*`
-   * (read from `.env` / `.env.local`). Default: `['NEXT_PUBLIC_']`.
-   */
-  envPrefixes?: string[]
-}
 
 /** Fully-resolved config with absolute paths. Produced by {@link resolveConfig}. */
 export interface ResolvedAtelierConfig {
@@ -87,16 +44,16 @@ export interface MockEntry {
   modulePath: string
 }
 
-const DEFAULTS: Required<Omit<AtelierUserConfig, 'alias'>> & { alias: Record<string, string> } = {
-  alias: { '@': '.' },
-  mocksDir: '.atelier/mocks',
-  framesDir: '.atelier/frames',
+export { defineAtelierConfig } from './define'
+export type { AtelierUserConfig } from './define'
+
+const DEFAULTS = {
   scanOnChange: true,
   globalCss: 'app/globals.css',
   port: 5173,
   nextShims: true,
   envPrefixes: ['NEXT_PUBLIC_'],
-}
+} as const
 
 const userConfigSchema = z.strictObject({
   alias: z.record(z.string(), z.string()).optional(),
@@ -124,14 +81,6 @@ export function parseAtelierConfig(value: unknown, source = 'atelier.config.ts')
 }
 
 /**
- * Identity helper that gives editors autocomplete and type-checking for the
- * root `atelier.config.ts`. Returns the config untouched.
- */
-export function defineAtelierConfig(config: AtelierUserConfig = {}): AtelierUserConfig {
-  return config
-}
-
-/**
  * Merge a user config with defaults and resolve every path to an absolute
  * location under `root`. Pure aside from the `globalCss` existence check.
  */
@@ -140,13 +89,17 @@ export function resolveConfig(
   root: string,
 ): ResolvedAtelierConfig {
   const cfg = userConfig ?? {}
-  const alias = cfg.alias ?? { '@': sourceDir(root) || '.' }
-  const resolvedAlias: Record<string, string> = {}
-  for (const [prefix, target] of Object.entries(alias)) {
+  // Aliases follow the host tsconfig `paths`; `alias` in atelier.config.ts adds
+  // to or overrides them. `@` → source dir is only a fallback without either.
+  const tsconfigAliases = readHostTsconfig(root).aliases
+  const resolvedAlias: Record<string, string> = Object.keys(tsconfigAliases).length || cfg.alias
+    ? { ...tsconfigAliases }
+    : { '@': path.resolve(root, sourceDir(root) || '.') }
+  for (const [prefix, target] of Object.entries(cfg.alias ?? {})) {
     resolvedAlias[prefix] = path.resolve(root, target)
   }
 
-  const globalCssRel = cfg.globalCss ?? path.join(sourceDir(root), DEFAULTS.globalCss as string)
+  const globalCssRel = cfg.globalCss ?? path.join(sourceDir(root), DEFAULTS.globalCss)
   let globalCss: string | null = null
   if (globalCssRel !== false) {
     const abs = path.resolve(root, globalCssRel)
@@ -162,7 +115,7 @@ export function resolveConfig(
     globalCss,
     port: cfg.port ?? DEFAULTS.port,
     nextShims: cfg.nextShims ?? DEFAULTS.nextShims,
-    envPrefixes: cfg.envPrefixes ?? DEFAULTS.envPrefixes,
+    envPrefixes: cfg.envPrefixes ?? [...DEFAULTS.envPrefixes],
   }
 }
 

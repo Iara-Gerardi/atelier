@@ -18,6 +18,39 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       # Baseline-free: fails only on error findings (broken scene references,
-      # mock contract mismatches, invalid variants). Warnings are printed but
-      # do not fail the build.
-      - run: npm run atelier:scan -- --ci
+      # unresolved frame imports, mock contract mismatches, invalid variants).
+      - run: node bin/atelier.mjs scan --ci
+
+  # The published artifact: pack, install into fresh Next.js apps, run the CLI and the preview.
+  pack-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+        next: [15, 16]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install chromium
+      - run: npm run test:pack
+        env:
+          SMOKE_NEXT: ${{ matrix.next }}
+
+  # Windows: path handling of the installed CLI (init, scan) without a browser.
+  windows-cli:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:pack
+        env:
+          SMOKE_SKIP_BROWSER: '1'
