@@ -70,7 +70,7 @@ function parseArgs(argv: string[]): CliArgs {
     }
   }
 
-  // Supports `npm run gen-frame --src Foo` (without npm's "--" passthrough)
+  // Supports `npx atelier gen-frame --src Foo` (without npm's "--" passthrough)
   if (!parsed.src && typeof process.env.npm_config_src === 'string' && process.env.npm_config_src !== 'true') {
     parsed.src = process.env.npm_config_src
   }
@@ -99,10 +99,10 @@ function parseArgs(argv: string[]): CliArgs {
 function usage(): string {
   return [
     'Usage:',
-    '  npm run gen-frame --src <ComponentName> [--category <value>] [--tags a,b] [--states a,b] [--variants a,b] [--output <path>] [--model <id>]',
+    '  npx atelier gen-frame --src <ComponentName> [--category <value>] [--tags a,b] [--states a,b] [--variants a,b] [--output <path>] [--model <id>]',
     '',
     'Example:',
-    '  npm run gen-frame --src StatusCard --category Cards --tags ui,status --states idle,loading,error',
+    '  npx atelier gen-frame --src StatusCard --category Cards --tags ui,status --states idle,loading,error',
   ].join('\n')
 }
 
