@@ -37,7 +37,7 @@ describe('per-frame versions (A12)', () => {
     expect(affectedFrames([graph().providers], options)).toEqual({ frames: [], all: true })
   })
   it('names frames like Vite names aliased glob keys', () => {
-    expect(frameModuleKey('/repo', '/repo/.atelier/frames/Badge.frame.tsx')).toBe('/.atelier/frames/Badge.frame.tsx')
+    expect(frameModuleKey('/repo', '/repo/atelier/frames/Badge.frame.tsx')).toBe('/atelier/frames/Badge.frame.tsx')
     expect(frameModuleKey('/repo/test/fixtures/e2e-app', '/repo/test/fixtures/frames/A.frame.tsx')).toBe('../frames/A.frame.tsx')
   })
 })

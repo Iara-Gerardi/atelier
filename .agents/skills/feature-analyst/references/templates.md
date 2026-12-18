@@ -11,7 +11,7 @@ entries:
   - file: app/students/new/page.tsx
     symbol: NewStudentPage
 scenes:
-  - .atelier/scenes/StudentEnrollment.scene.tsx
+  - atelier/scenes/StudentEnrollment.scene.tsx
 ---
 
 Includes enrollment and result confirmation. Student editing belongs to a separate capability.

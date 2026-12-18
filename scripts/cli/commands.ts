@@ -101,12 +101,12 @@ export const COMMANDS: CommandSpec[] = [
   },
   {
     name: 'catalog',
-    summary: 'Propose or write the feature catalog (atelier/features.yaml) with a model.',
+    summary: 'Draft first feature contracts with a model, reviewed by TypeSafe Jev (TYPESAFE_API_KEY).',
     usage: 'npx atelier catalog (--preview | --write) [options]',
     passRoot: true,
     options: [
       { name: 'preview', type: 'boolean', description: 'Print the proposed catalog. Default.' },
-      { name: 'write', type: 'boolean', description: 'Write the catalog to the project.' },
+      { name: 'write', type: 'boolean', description: 'Write the contracts (only when every one passes the review).' },
       model,
       { name: 'review-model', type: 'string', value: '<id>', description: 'Model used to review the proposal.' },
       { name: 'threshold', type: 'string', value: '<0..1>', description: 'Minimum review score to accept a feature.' },

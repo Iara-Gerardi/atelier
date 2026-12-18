@@ -28,16 +28,19 @@ hooks/
   useMyHook.ts                 ← Real implementation, re-exports from .types.ts
   useMyHook.types.ts           ← Types only
 
-.atelier/
-  mocks/
+atelier/                       ← src/atelier/ when the app lives under src/
+  frames/
     MyComponent.frame.tsx      ← Flat; one file per component
+    auto/                      ← Written by `atelier init`; do not hand-edit (an edited file becomes yours)
+  mocks/
     actions/
-      myAction.ts              ← Mock interceptor (auto-aliased by Vite)
+      myAction.ts              ← Mock, used in place of @/actions/myAction in the preview
     hooks/
-      useMyHook.ts             ← Mock interceptor (auto-aliased by Vite)
-  registry/
-    index.ts                   ← Auto-assembles registry via import.meta.glob
-    types.ts                   ← StateKey, ComponentState, FrameMeta, RegistryEntry
+      useMyHook.ts             ← Mock, used in place of @/hooks/useMyHook
+  scenes/                      ← *.scene.tsx flows
+  variants.ts                  ← Global axes
+  network.ts                   ← Optional project-wide network mocks
+  providers.tsx                ← Optional wrapper for every frame
 ```
 
 ---
@@ -61,7 +64,7 @@ hooks/
 - Component files: `PascalCase.tsx`
 - Hook files: `useCamelCase.ts` / `useCamelCase.types.ts`
 - Action files: `camelCase.ts` / `camelCase.types.ts`
-- Frame files: `<ComponentName>.frame.tsx` (flat in `.atelier/frames/`)
+- Frame files: `<ComponentName>.frame.tsx` (flat in `atelier/frames/`)
 - Index files: always `index.tsx` for folder-based components
 
 ---

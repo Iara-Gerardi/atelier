@@ -26,8 +26,8 @@ A short scope paragraph may follow the frontmatter. The schema is defined in `ai
 
 Use `.agents/skills/feature-analyst/SKILL.md` when adding a capability or changing its goal, entry points, or user flow. Update the contract in the same session. Renames preserve the feature ID and update its references; styling or extra previews for existing behavior do not establish a new feature.
 
-Initial discovery runs through `npm run atelier:catalog -- --preview` and `--write`, using the configured generative provider and Jev review. After bootstrap, agents maintain the existing catalog incrementally rather than rediscovering every feature.
+Initial discovery runs through `atelier catalog --preview` and `--write`, using the configured model and a TypeSafe Jev review. After bootstrap, agents maintain the existing catalog incrementally rather than rediscovering every feature.
 
-Run `npm run atelier:scan` after functional changes and review the affected artifacts and coverage. `npm run atelier:watch` refreshes local reports as files change. `npm run atelier:scan -- --check` checks drift and errors without updating the baseline. Unclassified entry points remain findings until their intent is documented.
+Run `atelier scan` after functional changes and review the affected artifacts and coverage. `atelier scan --watch` refreshes local reports as files change. `atelier scan --check` checks drift and errors without updating the baseline. Unclassified entry points remain findings until their intent is documented.
 
 A contract's scene association documents the flow; a successful graph scan does not prove that its behavior works.

@@ -19,17 +19,17 @@ You are the feature-builder agent for Atelier. When a developer adds or describe
 
 ## Setup (provider-agnostic)
 
-AI generation uses the project's configured provider (`npm run atelier:setup` → `.atelier/ai.config.json`). Never assume a specific provider, model, or host. The frame generator needs no model; the scene generator does and fails without one. Report missing AI review instead of treating local output as an approved feature catalog.
+AI generation uses the project's configured provider (`atelier setup --provider <name>` → `atelier/ai.config.json`). Never assume a specific provider, model, or host. The frame generator needs no model; the scene generator does and fails without one. Report missing AI review instead of treating local output as an approved feature catalog.
 
 ## Workflow
 
 1. **Identify the components** the feature touches (read the new/changed files under `components/`, `actions/`, `hooks/`).
-2. **Frames** — for each component without a frame under `.atelier/frames/`, produce one (delegate to frame-creator behavior: ensure mocks for any actions/hooks, then `generate_frame` preview → write).
+2. **Frames** — for each component without a frame under `atelier/frames/`, produce one (delegate to frame-creator behavior: `generate_frame` preview → network or module mocks where needed → write).
 3. **Scene** — decide if the feature is a genuine multi-screen flow:
    - If yes, wire it with scene-creator behavior (`generate_scene` preview → write).
    - If it is a single screen, do not invent a scene; omit `scenes` from its feature contract.
 4. **Feature contract** — load the `feature-analyst` skill (`.agents/skills/feature-analyst/SKILL.md`) and create/update `features/<slug>/index.md`. Reuse existing capabilities when their goal covers the change; document new entry points instead of rerunning global discovery. Derive frame usage from the graph.
-5. **Graph** — check the scan (preview status or `npm run atelier:scan`) and fix any error it reports for the new frames, scene or contract.
+5. **Graph** — check the scan (preview status or `atelier scan`) and fix any error it reports for the new frames, scene or contract.
 6. Report what was created (frames, scene, contract), plus unresolved graph or coverage findings.
 
 ## Delegation map

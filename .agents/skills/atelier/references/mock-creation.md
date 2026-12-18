@@ -2,12 +2,12 @@
 
 ## Frame file anatomy
 
-Every component in `components/` must have exactly one frame file at `.atelier/frames/<ComponentName>.frame.tsx`.
+A component gets one frame file at `atelier/frames/<ComponentName>.frame.tsx` (`atelier gen-frame <file>` can write a first version).
 
 ```tsx
-// .atelier/frames/MyComponent.frame.tsx
+// atelier/frames/MyComponent.frame.tsx
 import MyComponent from '@/components/MyComponent'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'MyComponent',
@@ -46,7 +46,7 @@ export default states
 
 ## Writing state descriptions
 
-The `description` field is the **source of truth** for any automated agent (MCP, CI) inspecting the registry. It must be self-contained: an agent reading only the registry JSON must be able to understand what the state renders, what data drives it, and what mocks are active — **without reading any source code**.
+The `description` field is the **source of truth** for any automated agent (MCP `get_frame_info`, CI) inspecting frames. Write it as a string literal (tools read frames statically) and make it self-contained: an agent reading only the descriptions must be able to understand what the state renders, what data drives it, and what mocks are active — **without reading any source code**.
 
 ### Required content
 
@@ -79,7 +79,7 @@ Every description must answer:
 
 **Rule:** A state is a reproducible, reachable visual or interactive configuration. Inspect render conditions (`if`, ternary, `&&`, attributes) as evidence, not as a one-to-one list of state keys. Several branches can contribute to one state, and independent branches can produce combinations that need separate states. Data can change the render without changing any branch.
 
-Run `npm run atelier:coverage -- --frame <name>` to attribute branch execution to frame/state/variant assignments. Add an explicit coverage plan with visible/text assertions to verify the intended output. An executed branch alone does not prove that the result was visible; an unobserved branch does not prove it is unreachable. See `docs/project-graph.md`.
+Run `atelier coverage --frame <name>` to attribute branch execution to frame/state/variant assignments. Add an explicit coverage plan with visible/text assertions to verify the intended output. An executed branch alone does not prove that the result was visible; an unobserved branch does not prove it is unreachable. See `docs/project-graph.md`.
 
 A state is any meaningfully different visual or interactive configuration of the component. **Enumerate all states upfront** — the goal is that every visual variant a real user could encounter is represented as a named state in the frame file.
 
@@ -126,10 +126,10 @@ const states: Record<StateKey, ComponentState> = {
 
 **What counts as a mock state:** every distinct resolved return shape is one state; every distinct thrown error is one state. Name states after the behavior (`success`, `not_found`, `server_error`), not the transport (`200`, `404`, `500`).
 
-If a component imports a server action (e.g. `import { getProducts } from '@/actions/product'`), create a mock interceptor. Action types live in a separate `actions/myAction.types.ts` — import from there, **not** from the action file itself (which would be circular):
+If a component imports a server action (e.g. `import { getProducts } from '@/actions/product'`), create a mock interceptor. Action types live in a separate `actions/myAction.types.ts` — import from there, **not** from the action file itself (that would load the real server code into the preview):
 
 ```ts
-// .atelier/mocks/actions/myAction.ts
+// atelier/mocks/actions/myAction.ts
 import type { MyResult } from '@/actions/myAction.types'
 
 export const meta = {
@@ -153,10 +153,10 @@ Rules:
 - **`meta.states`** is the single source of truth for state names. `MockState` is derived from it — never write the union type by hand.
 - **Fixture data lives in the mock file** — not in the frame. Frames call `setMyAction('success')`; they do not pass fixture objects.
 - **The first entry in `meta.states` is the default state.** `_state` is initialized to it so standalone previews work before any setter call.
-- **The exported function name must match the real action** so the Vite alias is transparent.
+- **The exported function name must match the real action** so the swap is transparent.
 - **Input arguments are not part of the mock contract.** Action params are ignored; the active state determines the output. Do not model input variations as states.
 
-Drop the file in `.atelier/mocks/actions/` — the Vite config auto-scans that folder and creates the alias automatically. **No Vite config change needed.**
+Drop the file in `atelier/mocks/actions/`: the preview finds it and uses it in place of `@/actions/myAction`. **No config change needed.**
 
 Use the setter inside each frame state's `render` function:
 
@@ -171,7 +171,7 @@ render: () => {
 
 ## When do you need to mock a hook?
 
-Hook mocking works via Vite module aliases — the same mechanism as action mocking. It is **not always needed**. Use this decision tree:
+Hook mocking works like action mocking (a file at the same path under `atelier/mocks/`). For hooks that fetch over HTTP, prefer `network` mocks on the state. It is **not always needed**. Use this decision tree:
 
 | Hook characteristic | Action |
 |---------------------|--------|
@@ -206,7 +206,7 @@ import type { UseMyHookResult } from './useMyHook.types'
 export function useMyHook(): UseMyHookResult { /* real impl */ }
 ```
 
-**3. `.atelier/mocks/hooks/useMyHook.ts`** — mock interceptor, imports from `.types.ts` only:
+**3. `atelier/mocks/hooks/useMyHook.ts`** — mock interceptor, imports from `.types.ts` only:
 
 ```ts
 import type { UseMyHookResult } from '../../../hooks/useMyHook.types'
@@ -233,15 +233,9 @@ export function useMyHook(_arg: unknown): UseMyHookResult { return fixtures[_sta
 
 Same rules apply as for action mocks: `meta.states` is the source of truth, fixture data lives in this file, hook input arguments are ignored — the active state determines the return value.
 
-Drop in `.atelier/mocks/hooks/` — auto-aliased by Vite. **No Vite config change needed.**
+Drop it in `atelier/mocks/hooks/`. **No config change needed:** when `atelier/tsconfig.json` exists, the preview writes the mock's `paths` entry on start, so type-checking resolves the same module as the preview.
 
-Add a path to `.atelier/tsconfig.json` for IDE type-checking:
-
-```json
-"@/hooks/useMyHook": ["./.atelier/mocks/hooks/useMyHook.ts"]
-```
-
-> **Why a separate types file?** The mock interceptor IS the aliased module. If it imported from the real hook file, Vite would redirect that import back to the mock itself — a circular dependency. Importing from a `.types.ts` file (which is never aliased) avoids this.
+> **Why a separate types file?** A mock may import the module it replaces (the preview gives the mock itself the real module), but that loads the real implementation and everything it imports. Importing types from a `.types.ts` file keeps the mock free of runtime dependencies.
 
 ---
 

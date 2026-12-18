@@ -15,11 +15,11 @@ Prefer bullets and tables. Never restate code in prose. Feature boundaries follo
 
 ## Frames & scenes
 
-- Frames live in `.atelier/frames/*.frame.tsx` (single canonical location). `.atelier/mocks/` holds only module mocks (actions, hooks, `components/ui/Button`) that mirror real import paths.
+- Project files live in `atelier/` (`src/atelier/` in a `src/` app): frames in `atelier/frames/*.frame.tsx` (`atelier init` owns `frames/auto/`), module mocks that mirror real import paths in `atelier/mocks/`, scenes in `atelier/scenes/`. `.atelier/` is Atelier's own workbench, never project files.
 - One word per concept: **frame** (a component preview with states), **mock** (a module replaced in the preview), **scene** (a flow of frames). Never "story".
 - A scene `outcome.frame` must differ from the node's own `frame` (outcomes are frame transitions). Intra-frame states use the StateBar; omit `scenes` from a single-screen feature contract when no scene is needed.
-- Primary actions / form submits use `@/components/ui/Button` so they join the scene outcome dropdown automatically.
-- Variants are only cross-cutting global axes (declared in `.atelier/variants.ts`). Page-local state is a frame `state`, never a variant.
+- Scene outcomes fire from navigation that matches their `href`, or from `useSceneOutcome()`; the example app's Button mock uses the latter.
+- Variants are only cross-cutting global axes (declared in `atelier/variants.ts`). Page-local state is a frame `state`, never a variant.
 - State or variant? It is a **variant** only if all three hold; otherwise it is a frame **state**:
   1. The value comes from outside the component tree (session, env/config, device, feature flag).
   2. It persists when the user navigates to another screen.
@@ -41,6 +41,6 @@ Prefer bullets and tables. Never restate code in prose. Feature boundaries follo
 
 ## Workflow routing
 
-- New feature / changed flow → `feature-analyst` skill; maintain `features/<slug>/index.md` and run `npm run atelier:scan`.
-- Initial catalog discovery runs once via `npm run atelier:catalog`; subsequent features are documented incrementally. Review unresolved entries and stale coverage instead of relabeling unrelated features.
+- New feature / changed flow → `feature-analyst` skill; maintain `features/<slug>/index.md` and run `atelier scan` (`npm run atelier -- scan` in this repo).
+- Initial catalog discovery runs once via `atelier catalog`; subsequent features are documented incrementally. Review unresolved entries and stale coverage instead of relabeling unrelated features.
 - Append `--no-workflow` to a request to skip automatic skill/doc steps.

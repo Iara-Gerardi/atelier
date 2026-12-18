@@ -14,7 +14,7 @@ A dev-only workbench for Next.js apps. Preview components in isolation, switch b
 
 ## Try it in 2 minutes
 
-This repo contains Atelier plus a small example app (`app/`, `components/`, `actions/`, `hooks/`) with frames and one scene already written.
+This repo contains Atelier plus a small example app (`app/`, `components/`, `actions/`, `hooks/`) whose frames, mocks and one scene live in `atelier/`, exactly where an installed project keeps them.
 
 ```bash
 git clone https://github.com/Iara-Gerardi/atelier.git
@@ -76,16 +76,9 @@ export default states
 
 **4. Run it:** `npm run atelier`. Frames are discovered automatically; there is nothing to register.
 
-**5. Ignore generated output** in `.gitignore` (use the `src/` lines in a `src/` project):
+**5. Generated output stays out of git.** `init` writes `atelier/.gitignore` (`generated/`, `coverage/`) when there is none; scans rewrite those folders only when their content changes. Atelier writes nothing outside the Atelier folder.
 
-```
-/atelier/generated/
-/atelier/coverage/
-/src/atelier/generated/
-/src/atelier/coverage/
-```
-
-**6. Type-checking.** Frames under `atelier/` are part of your app's sources, so your root `tsconfig.json` checks them like any other file. Atelier's public entries (`@iaragerardi/atelier/config`, `/types`, `/scene`) are compiled `.d.ts` files: they compile under strict flags such as `exactOptionalPropertyTypes` and never pull Atelier's own sources into your type-check. If your frames import mirrored mocks, add `atelier/tsconfig.json`; the preview fills in `paths` for every mock each time it starts, so types resolve exactly like the preview:
+**6. Type-checking.** Atelier's public entries (`@iaragerardi/atelier/config`, `/types`, `/scene`) are compiled `.d.ts` files: they compile under strict flags such as `exactOptionalPropertyTypes` and never pull Atelier's own sources into your type-check. Your root `tsconfig.json` checks `atelier/` like any other folder, but it resolves imports to the real modules, so a frame that calls a mock-only export (`setGetProducts`) fails there. In that case exclude `atelier` from the root config and check it with `atelier/tsconfig.json`; the preview rewrites the alias entries of its `paths` for every mock each time it starts (other entries are kept), so types resolve exactly like the preview:
 
 ```json
 {
@@ -95,7 +88,7 @@ export default states
 }
 ```
 
-Then `npx tsc --noEmit -p atelier/tsconfig.json`.
+Then `npx tsc --noEmit -p atelier/tsconfig.json`. This repo's example app does exactly that.
 
 To type frames, scenes and providers against your own variant axes, add `atelier/atelier-env.d.ts` (`atelier init` writes it when it creates `variants.ts`):
 
@@ -136,7 +129,7 @@ Every live frame state, and every scene node, runs in its own iframe document. T
 
 The toolbar above each frame shows the **outcome** (ready, empty, waiting, render error, app error, server-only, async component, redirect, not found, network blocked, request storm, broken media, navigation blocked, unresponsive). It also has a viewport picker (auto, 390×844, 768×1024, 1280×800, or `meta.viewport`) and two buttons. **Close overlays** hides portals, open dialogs and scroll or pointer locks inside the frame; controlled modals ignore Escape, so this is the way out. **Reset frame** reloads the document. **Log** lists requests, navigations, blocked APIs and errors.
 
-Limits: frame documents share the workbench's origin and main thread. A synchronous infinite loop in a frame freezes the whole tab. To give frames their own process, serve them from another site, for example `VITE_ATELIER_FRAME_ORIGIN=http://127.0.0.1:5173` while you open the workbench on `http://localhost:5173`; the dev server must answer on both names. A heartbeat then marks a hung frame *unresponsive* while the shell keeps working. Seeds and the route apply before project code runs; state and frame network mocks apply once the frame module has loaded, so requests made while modules are being imported see only the project mocks. Scene files (`*.scene.tsx`) run in the workbench document: keep them to metadata and gates, without app imports.
+Limits: by default frame documents share the workbench's origin and main thread. A synchronous infinite loop in a frame freezes the whole tab, and same-origin frames are not a security boundary (code can still reach `window.parent`). To give frames their own process, serve them from another site, for example `VITE_ATELIER_FRAME_ORIGIN=http://127.0.0.1:5173` while you open the workbench on `http://localhost:5173`; the dev server must answer on both names. A heartbeat then marks a hung frame *unresponsive* while the shell keeps working. Seeds and the route apply before project code runs; state and frame network mocks apply once the frame module has loaded, so requests made while modules are being imported see only the project mocks. Scene files (`*.scene.tsx`) run in the workbench document: keep them to metadata and gates, without app imports.
 
 **The canvas (overview).** Every thumbnail is captured by its own hidden frame document: the same runtime, guards, mocks, providers, route and scenario steps as the live frame, in a fresh realm, so one state's leftovers (portals, `html` classes, history changes, storage) never reach another. The document waits until it is *settled* — the same signal the live frame shows: React rendered, the DOM quiet for 150 ms, no mocked request in flight, no Suspense fallback, no short timer pending (≤ 2 s), images decoded, fonts loaded, the state's `ready` signal met and its scenario run — for at most 4 s, then snapshots itself. Thumbnails carry the outcome badge of the live frame (*render error*, *app error*, *waiting*…), from the same classification. Only settled results are cached for the session; a capture that did not settle is shown as *waiting* and retried twice with a longer budget, then offers **Retry**. A `pending: true` network mock is an intentional loading state and counts as settled. The canvas lays cells out in fixed boxes (from `meta.viewport`), shows immediately and captures the cells in view first. Editing a file recaptures only the frames that import it; editing providers, network mocks, variants or the global stylesheet recaptures everything. Thumbnails render in shadow roots with the stylesheets captured from their document (including CSS-in-JS), so host CSS and element ids stay inside the cell.
 
@@ -170,7 +163,7 @@ A mock has `url` (a same-origin path such as `/api/items/*`, an absolute URL suc
 - **Global variants** come from typed sources: `locale` from a `[locale]`/`[lang]` segment, a `locales` array or `messages/<locale>.json`; axes like `theme` from a hook whose return type is a string union (`useTheme(): 'light' | 'dark'`) read in two or more files; and axis-named props (`theme`, `locale`, `role`…) with the same union in several components. An axis is written to `variants.ts` only when previews can apply it: a prop binding, the `[locale]` route param, a generated hook mirror, or a `next-intl` provider. Frames list the axes they bind or whose hook their render tree calls, so locale is a VariantBar axis, never a pair of `en`/`es` states. Init then also writes `atelier-env.d.ts`, `atelier/axes.tsx` and `atelier/providers.tsx` (unless you own `providers.tsx`). A context with a signed-in user stays per-frame context states.
 - **Frame states** list declared states, code-derived candidates and proposed states with evidence. A project without frames also gets candidate components and screens.
 
-Init creates previews directly in `atelier/frames/auto/` and `atelier/scenes/auto/`, plus a variant registry when needed. Projects with `src/app` or `src/components` use `src/atelier/`. Earlier `.atelier/` frames and scenes are still loaded. Run `npx atelier preview` to explore them. Reruns with the same sources write the same bytes. A generated frame keeps its name across runs; a new component with a taken name gets the shortest distinguishing path (`ui/Button`), and page frames are named after their route (`VerifyEmailPage`) with `meta.route`. When you edit a generated file it becomes yours: init rewrites its first line to `// Owned by you (was generated by atelier init)` and never changes it again. If a target path is user-owned, init stops before changing anything.
+Init writes previews to `atelier/frames/auto/<Name>.frame.tsx` (a disambiguated name such as `ui/Button` nests) and `atelier/scenes/auto/<route-slug>.scene.tsx` (`home-login-canvas`), plus a variant registry when needed. Projects with `src/app` or `src/components` use `src/atelier/`. Run `npx atelier preview` to explore them. Reruns with the same sources write the same bytes. A generated frame keeps its name across runs; a new component with a taken name gets the shortest distinguishing path (`ui/Button`), and page frames are named after their route (`VerifyEmailPage`) with `meta.route`. When you edit a generated file it becomes yours: init rewrites its first line to `// Owned by you (was generated by atelier init)` and never changes it again. If a target path is user-owned, init stops before changing anything.
 
 `init.json` records the Atelier version and a hash of the generator that produced it (a different one reruns discovery), the hash of every input file, the origin (`static` or `model`) of each flow and axis, and every generated file with what it renders or adapts. `atelier scan` reports `init.stale` with the files changed since.
 
@@ -208,7 +201,7 @@ A frame file exports `meta` (name, category, optional tags, variants, `network`,
 
 ### Mocks
 
-Atelier aliases every file under `atelier/mocks/` over the real module at the same path: `atelier/mocks/actions/user.ts` replaces `@/actions/user` everywhere in the preview. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`, `next/cache`) and `server-only` and `next-intl/server` get built-in shims. Server-only APIs (`cookies()`, `headers()`, `getTranslations()`, a `server-only` import) throw a typed error that the outcome badge reports as *server-only*. For data your components fetch over HTTP, prefer [network mocks](#network-mocks) to module mocks.
+Atelier puts every file under `atelier/mocks/` in place of the real module at the same path: `atelier/mocks/actions/user.ts` replaces `@/actions/user` (and `../actions/user`) everywhere in the preview, except inside the mock itself, which may import the real module by its relative path to wrap it. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`, `next/cache`) and `server-only` and `next-intl/server` get built-in shims. Server-only APIs (`cookies()`, `headers()`, `getTranslations()`, a `server-only` import) throw a typed error that the outcome badge reports as *server-only*. For data your components fetch over HTTP, prefer [network mocks](#network-mocks) to module mocks.
 
 ### Variants, and how they differ from states
 
@@ -248,10 +241,11 @@ const scene: SceneDef = {
 
   ```tsx
   // atelier/mocks/components/ui/Button.tsx — mirrors @/components/ui/Button in the preview
+  import type { ComponentProps } from 'react'
   import { useSceneOutcome } from '@iaragerardi/atelier/scene'
-  import { Button as Real, type ButtonProps } from '../../../../components/ui/Button'
+  import { Button as Real } from '../../../../components/ui/Button' // the mock may import what it replaces
 
-  export function Button(props: ButtonProps) {
+  export function Button(props: ComponentProps<typeof Real>) {
     const scene = useSceneOutcome()
     const primary = scene?.outcomes.find((outcome) => outcome.default)
     if (!primary) return <Real {...props} />
@@ -259,7 +253,7 @@ const scene: SceneDef = {
   }
   ```
 
-  The example app's version (`.atelier/mocks/components/ui/Button.tsx`) adds the caret menu with the other outcomes.
+  The example app's version (`atelier/mocks/components/ui/Button.tsx`) adds the caret menu with the other outcomes.
 - A **gate** runs on every render; when it returns `false` the scene shows the `fallback` node, and flipping the variant back restores the flow.
 
 ### Project scan
@@ -311,7 +305,7 @@ export default defineAtelierConfig({
 | `mocksDir` | `<atelier>/mocks` | Where mocks live. |
 | `globalCss` | `app/globals.css` (`src/app/globals.css`) | Your global stylesheet, loaded into every frame. `false` to skip. |
 | `port` | `5173` | Preview port (`npx atelier preview --port` overrides it). |
-| `nextShims` | `true` | Shims for `next/navigation`, `next/link`, `next/image`, `next/headers`. |
+| `nextShims` | `true` | Shims for `next/navigation`, `next/link`, `next/image`, `next/font/google`, `next/headers`, `next/cache`, `next-intl/server` and `server-only`. |
 | `basePath` | `basePath` literal of `next.config.*` | Stripped from navigations before scene outcomes match them. |
 | `locales` | `i18n.locales` literal of `next.config.*` | Locale prefixes stripped before scene outcomes match (`/en/login` ≈ `/login`); the values of a `locale` variant axis are added. |
 | `envPrefixes` | `['NEXT_PUBLIC_']` | Env vars inlined into the preview as `process.env.*`. Like in Next.js, they become visible to anyone who can load the preview. |
@@ -328,16 +322,16 @@ Run `npx atelier <command> --help` for every option. All commands accept `--root
 | `atelier init` | Build the project graph and discover flows, global variants and frame states; write previews. Local unless `atelier setup` ran or `--ai`/`--model <id>` is passed; `--static` never calls a model. `--decisions jev\|off`, `--refresh`, `--json`. |
 | `atelier preview` | Start the workbench on localhost. `--port <n>`, `--strictPort`, `--open` / `--no-open` (default: open only in an interactive terminal outside CI), `--host <address>` to expose it (prints a warning). |
 | `atelier scan` | Build the project graph and report problems, including imports that would break a frame. `--ci`: read-only, fails only on errors. `--check`: also fails on drift from your last local scan. `--watch`: rescan on change. `--json`. `--review`: Jev review of affected states (sends component source). |
-| `atelier coverage` | Render frames in headless Chromium and record which render branches ran; starts its own instrumented preview unless `--url` is given. `--frame`, `--state`, `--plan <file>`, `--settle-ms`. See [docs/project-graph.md](docs/project-graph.md). |
+| `atelier coverage` | Render frames in headless Chromium and record which render branches ran; starts its own instrumented preview unless `--url` is given. `--frame`, `--state`, `--plan <file>`. Each capture waits for the frame's settle signal. See [docs/project-graph.md](docs/project-graph.md). |
 | `atelier gen-frame <file>` | Generate `atelier/frames/<Name>.frame.tsx` for any source file with the same pipeline as `init`. `--preview` prints instead of writing; `--force` replaces an existing frame; `--ai` lets the configured model propose extra states. |
 | `atelier gen-scene` | Ask the configured model to wire existing frames into a scene (needs `atelier setup` or `--model`). `--preview`, `--force`. Flows observed in your routes come from `init`. |
-| `atelier catalog` | Propose (`--preview`) or write (`--write`) initial feature contracts for an app with none. |
+| `atelier catalog` | Draft first feature contracts for an app with none: a model proposes them, TypeSafe Jev reviews them (`TYPESAFE_API_KEY`). `--preview` (default) or `--write`. |
 | `atelier setup` | Choose the AI provider and model (writes `atelier/ai.config.json`). `--provider` is required. |
 | `atelier mcp` | Start the MCP server for coding agents (stdio). |
 
 ## AI agents and MCP
 
-**MCP server.** `npx atelier mcp` speaks MCP over stdio. Tools: `list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_frame`, `generate_scene`, `scan_project`, `trace_frame`, `capture_frame_coverage`. Listing frames and scanning work without the preview; with `npx atelier preview` running, `navigate_to_frame` opens the frame state in headless Chromium and returns a screenshot, page errors and the rendered text. The server finds the preview through `--url`, then `ATELIER_URL`, then the URL a running `atelier preview` records in `atelier/generated/preview.json`, then the configured port. Needs `@modelcontextprotocol/sdk` (and `playwright` for `navigate_to_frame`).
+**MCP server.** `npx atelier mcp` speaks MCP over stdio. Tools: `list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_frame`, `generate_scene`, `scan_project`, `trace_frame`, `capture_frame_coverage`. Listing frames and scanning work without the preview: they read the files statically and never run them. With `npx atelier preview` running, `navigate_to_frame` opens the frame state in headless Chromium, waits for it to settle and returns its outcome, a screenshot, page errors and the rendered text. The server finds the preview through `--url`, then `ATELIER_URL`, then the URL a running `atelier preview` records in `atelier/generated/preview.json`, then the configured port. Needs `@modelcontextprotocol/sdk` (and `playwright` for `navigate_to_frame`).
 
 Claude Code (`.mcp.json`) and Cursor (`.cursor/mcp.json`):
 
@@ -358,7 +352,7 @@ VS Code (`.vscode/mcp.json`):
 ## Known limitations
 
 - **Async Server Components cannot render in a frame.** The preview runs in the browser, where React re-invokes an async component in a loop. The storm guard stops it and the outcome badge says *async component*. Frame the presentational component and pass it the data the server component would fetch.
-- **Frames share the workbench's main thread** unless you serve them from another site (see [How a frame runs](#how-a-frame-runs)).
+- **Frames share the workbench's main thread and origin** unless you serve them from another site (see [How a frame runs](#how-a-frame-runs)). A frame stuck in a synchronous loop freezes the tab.
 - **Custom interactions** can require project-specific mocks. Automatic scenes support matching internal navigation.
 - **Overview thumbnails are DOM copies.** Canvases become images (a WebGL canvas without `preserveDrawingBuffer` becomes a labelled placeholder), videos their current frame or poster, embedded pages a labelled box; interactive behavior is not captured. Each thumbnail is a fresh document, so a large canvas takes a while to fill (cells in view go first).
 - **Your PostCSS config drives your styles.** The preview uses the project's own PostCSS config (Tailwind v4 via `@tailwindcss/postcss` is tested); other CSS pipelines are untested.
@@ -369,14 +363,15 @@ VS Code (`.vscode/mcp.json`):
 
 | Path | Contents |
 |------|----------|
-| `.atelier/` | Workbench UI (shipped as source, compiled by the host's Vite), registry, config, Next shims, plus the example app's frames, mocks and scene |
+| `.atelier/` | Workbench UI and frame runtime (shipped as source, compiled by the host's Vite), registry, config, Next shims |
+| `atelier/` | The example app's frames, mocks, scene, variants and coverage plan (`atelier/tsconfig.json` type-checks them) |
 | `ai/tools/` | Scanner, coverage, generators |
 | `scripts/` · `bin/` | CLI (`scripts/cli/`), commands and the MCP server; `scripts/build.mjs` builds `dist/` |
 | `test/` | Browser e2e tests (`test/e2e/`, fixture project `test/fixtures/e2e-app` with frames in `test/fixtures/frames`), CLI fixtures (`test/fixtures/projects/`) and the pack smoke test (`test/pack/`) |
 | `app/` · `components/` · `actions/` · `hooks/` | Example app used as the showcase |
 
 ```bash
-npm run typecheck                 # workbench, tools and Vite config
+npm run typecheck                 # workbench, example app (atelier/), tools and Vite config
 npm test                          # unit tests, including the real CLI as a child process
 node bin/atelier.mjs scan --ci    # the check CI runs
 npm run build                     # dist/: compiled CLI, Vite config, .d.ts, workbench CSS

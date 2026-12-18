@@ -10,8 +10,8 @@ A **dev-only UI workbench** that runs alongside a Next.js app (in a separate Vit
 
 ## The four pillars (definition of "done")
 
-1. **Frames** — isolated component previews capturing distinct UI states (`loading`, `error`, `success`, …). Low-maintenance by design: the only mocks needed are for server actions and hooks, which stay nearly logic-less thanks to strong typing. Goal: zero cognitive load to add one.
-2. **Scenes** — declarative representations of features/workflows, composed of frames. Action buttons that would trigger real logic are replaced by buttons that navigate to the next frame via declared **outcomes**, so you can walk a whole flow in pure UI terms.
+1. **Frames** — isolated component previews capturing distinct UI states (`loading`, `error`, `success`, …). Low-maintenance by design: HTTP data is declared as network mocks, and the only module mocks needed are for server actions and hooks, which stay nearly logic-less thanks to strong typing. Goal: zero cognitive load to add one.
+2. **Scenes** — declarative representations of features/workflows, composed of frames. Navigation and actions that would reach real logic dispatch declared **outcomes** to the next frame instead, so you can walk a whole flow in pure UI terms.
 3. **Agent context** — frames and scenes double as a structured guide for AI agents. Agents (frame/scene creators, feature analysis) use them as ground truth about how the UI should look and behave.
 4. **Variants** — global axes (auth state, locale, …) that wrap frames and scenes without polluting them. Frames and scenes stay variant-agnostic; variants are a layer on top.
 
@@ -21,4 +21,4 @@ A **dev-only UI workbench** that runs alongside a Next.js app (in a separate Vit
 - Not a design tool — components render exactly as they ship.
 - Frames do not encode page-local state as variants; variants are only cross-cutting global axes.
 
-See [state.md](./state.md) for what is built and [conventions.md](./conventions.md) for how we work.
+See the root [README](../README.md) for what Atelier does today and [conventions.md](./conventions.md) for how we work.

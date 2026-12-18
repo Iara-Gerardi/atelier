@@ -32,7 +32,7 @@ Rule of thumb: if only one page reads the axis, it should live as a frame state,
 
 ### Registry shape
 
-`.atelier/variants.ts` is the single source of truth. Each axis carries axis-level metadata and per-value metadata so agents can pick meaningful values. Every axis must declare a **fixed, enumerated set of values and a required `default`** — free-form string axes are not valid.
+`atelier/variants.ts` is the single source of truth (`atelier init` writes it when it finds typed axes; `atelier/atelier-env.d.ts` types frames against it). Each axis carries axis-level metadata and per-value metadata so agents can pick meaningful values. Every axis must declare a **fixed, enumerated set of values and a required `default`** — free-form string axes are not valid.
 
 ```ts
 export const variantAxes = {
@@ -54,6 +54,7 @@ Adding an axis automatically:
 
 - Surfaces it in the top-bar `VariantBar` (when at least one visible frame opts in via `meta.variants`).
 - Adds it to the typed `VariantValues` map and `defaultVariants`.
+- Axes listed in `export const variants = [...]` of `atelier/providers.tsx` apply to every frame without `meta.variants`.
 
 ### Frames opt in
 
@@ -104,7 +105,7 @@ There are **two** state-navigation surfaces in scene mode and they own disjoint 
 
 | Surface | Owns | Scope |
 |---------|------|-------|
-| **Outcome dropdown** (mocked Button) | Frame-to-frame transitions | Lists the states of *other* frames that are reachable from this node as the result of the primary user action. `outcome.frame` **must differ from** the node's own frame. |
+| **Outcomes** (navigation, `useSceneOutcome`, the example's Button menu) | Frame-to-frame transitions | Lists the states of *other* frames that are reachable from this node as the result of the primary user action. `outcome.frame` **must differ from** the node's own frame. |
 | **StateBar** (top of the canvas) | Intra-frame state preview | Lists every state declared by the *currently rendered* frame. Picking a state updates the render in place without changing the frame. |
 
 Consequence: a target frame may have more states than there are outcomes pointing at it. Example — if `StatusCard` has `success`, `error`, and `pending`, but only `success` and `error` are reachable from the form's submit, declare only those two as outcomes. After dispatching either, the user can still preview `pending` via the StateBar.
@@ -114,7 +115,7 @@ If you find yourself wanting to write an outcome whose `frame` equals the node's
 ### Anatomy
 
 ```ts
-import type { SceneDef, SceneMeta } from '@/.atelier/registry/types'
+import type { SceneDef, SceneMeta } from '@iaragerardi/atelier/types'
 
 export const meta: SceneMeta = {
   name: 'AddStudent',
@@ -163,14 +164,14 @@ export default scene
 
 | Field | Type | Required | Purpose |
 |-------|------|----------|---------|
-| `id` | `string` | yes | Stable identifier; surfaces in the dropdown ("Go to <id>"). |
+| `id` | `string` | yes | Stable identifier; shown in the scene log and outcome menus. |
 | `frame` | `string` | **yes** | Target frame to render after dispatch. **Must differ from the node's `frame`** — outcomes are frame transitions, not state changes. |
 | `state` | `StateKey` | yes | Initial state shown on the target `frame`. Subsequent state changes on that frame are the StateBar's job. |
 | `trigger` | `string` | **yes** | Plain-language description of the user action that fires this outcome (e.g. "Click the Submit button"). Used by agents to generate the action step in test cases. |
-| `description` | `string` | yes | Plain-language explanation of the result; rendered as the dropdown item subtitle. |
+| `description` | `string` | yes | Plain-language explanation of the result. |
 | `to` | `string` | no | Node the scene moves to. Default: inferred (see above). |
 | `href` | `string` | no | Route this outcome corresponds to. Any navigation from the frame that matches it dispatches the outcome. basePath, a leading locale segment, trailing slash and hash are ignored; `[id]`, `[...slug]`, `[[...slug]]` match like Next.js; the query counts only if the href has one; `/` matches only `/`; the most specific match wins. |
-| `default` | `boolean` | no | Marks the split-button's primary face. Exactly one per node. |
+| `default` | `boolean` | no | The node's primary outcome (for example a split button's face). At most one per node. |
 | `set` | `PartialVariants` | no | Variant flips applied on dispatch. |
 
 ### Gate + fallback
@@ -181,31 +182,13 @@ Use gates for **access control** only — "this screen is unreachable under vari
 
 ---
 
-## The mocked `@/components/ui/Button`
+## How outcomes fire
 
-Components read the scene through the public runtime `useSceneOutcome()` from `@iaragerardi/atelier/scene` (`null` outside a scene; `{ outcomes, dispatch(id), dispatchByHref(href) }` inside), e.g. to dispatch a `trigger: 'auto'` outcome when a mocked request settles. Atelier's example app ships a Vite alias that swaps `@/components/ui/Button` with a scene-aware drop-in (`.atelier/mocks/components/ui/Button.tsx`). This is exactly the same trick used for actions/hooks — every component that imports the real Button automatically participates in scenes.
+1. **Navigation.** A `<Link>`, `<a>`, `router.push/replace`, form submit, `location.*` or `redirect()` in the frame that matches an outcome's `href` dispatches it. The component keeps its real controls and handlers; this is the default way to wire a scene.
+2. **`useSceneOutcome()`** from `@iaragerardi/atelier/scene`: `null` outside a scene, `{ outcomes, dispatch(id), dispatchByHref(href) }` inside. Use it to dispatch a `trigger: 'auto'` outcome when a mocked request settles, or in a mock of your button primitive.
+3. **A button mock (pattern).** The example app mocks `@/components/ui/Button` at `atelier/mocks/components/ui/Button.tsx`. The mock imports and wraps the real Button (a mock may import the module it replaces). Outside scenes it renders the real Button. In a scene, a submit or primary button becomes a split button: the primary face keeps its real label and fires the `default: true` outcome (else the first); the caret lists the other outcomes (`auto` outcomes are hidden). Secondary and ghost buttons stay real, so cancel/back are not hijacked. A project that wants this writes the same small mock for its own primitive; Atelier ships no Button mock.
 
-**Outside scenes**: re-exports the real Button verbatim. Visually identical.
-
-**Inside scenes (at the entry frame)**: when the button is a submit (`type="submit"`) or has the default/primary variant, it renders a split-button dropdown:
-
-- The primary face keeps the component's own `children` (its real label) and fires the outcome marked `default: true` (or the first outcome if none is marked). Its tooltip and `data-atelier-outcome` name that outcome; the caret menu lists every outcome as **"Go to <outcome.id>"**.
-- The caret opens a menu listing every outcome as **"Go to <id>"** with its `description` as the subtitle and the target frame@state as a small hint.
-- Clicking any menu item dispatches that outcome immediately. Form submission is prevented — the outcome IS the result.
-- Outcomes whose `frame` matches the currently rendered frame are filtered out defensively (they'd be no-ops; intra-frame state changes belong on the StateBar).
-
-**Inside scenes, downstream of a dispatch**: when the outcome led to a node, that node's outcomes are exposed. When it had no target node, the SceneCanvas exposes no outcomes to the shown frame — any `Button` inside it behaves as a real Button. To restart the flow, use the "Restart" control next to the breadcrumb.
-
-Secondary and ghost buttons stay as their real selves even inside scene mode, so cancel/back actions aren't hijacked.
-
-No per-frame wrapping is required. As long as the component imports `@/components/ui/Button`, the mocked Button takes over inside scenes.
-
-### Implication: real components should use the Button primitive
-
-If a component renders a primary action as an inline `<button>` tag, the mocked Button cannot replace it. When wiring up a new component for scenes:
-
-- Use `@/components/ui/Button` for primary actions and form submits.
-- Inline `<button>` is fine for icon-only chrome (close, expand, restart) that scenes don't need to intercept.
+After a dispatch with a target node, that node's outcomes are exposed; without one, the frame gets no outcomes. Use **Restart** next to the breadcrumb to start over.
 
 ---
 
@@ -227,14 +210,13 @@ This makes scene+variant states deep-linkable.
 
 ## Common pitfalls
 
-- **Modelling a state change as an outcome.** If `outcome.frame === node.frame`, you're trying to navigate states with the dropdown — drop the outcome and use the StateBar. SceneCanvas filters such outcomes out defensively, so the dropdown will silently miss them.
-- **Forgetting `default: true`** on exactly one outcome. The split-button still works (falls back to the first outcome).
+- **Modelling a state change as an outcome.** If `outcome.frame === node.frame`, you're modelling a state change: drop the outcome and use the StateBar. The workbench filters such outcomes out, so they never fire.
 - **`gate` without `fallback`**. Renders an explicit error panel and the scan reports `invalid-fallback`.
 - **Referencing a frame name that doesn't exist** in `node.frame` or `outcome.frame`. `SceneCanvas` shows an error panel and the scan reports `broken-scene-reference`.
 - **Mixing page-local state into variants**. If only one feature reads an axis, move it to a frame state instead.
-- **A primary action that uses inline `<button>` instead of `Button`**. The mocked dropdown won't take over. Refactor to the Button primitive.
+- **An outcome with no way to fire.** Give it the `href` the component navigates to, or dispatch it with `useSceneOutcome()`; otherwise only the scene graph shows it.
 - **Auto-submit frames colliding with scene mode**. If a frame state programmatically submits a form on mount, dispatching an outcome that lands on that same state will trigger the auto-submit — which is usually desired (it drives the form to its post-submit visual state), but be aware.
-- **Declaring every state of the target frame as an outcome.** Don't. Outcomes should describe what's *actually reachable from this node* in the real feature. States that exist on the target frame but aren't reachable from here belong to the StateBar, not the dropdown.
+- **Declaring every state of the target frame as an outcome.** Don't. Outcomes should describe what's *actually reachable from this node* in the real feature. States that exist on the target frame but aren't reachable from here belong to the StateBar, not to outcomes.
 
 ---
 
@@ -242,10 +224,10 @@ This makes scene+variant states deep-linkable.
 
 | You want to… | Do this |
 |--------------|---------|
-| Add a new global axis | Add it to `variantAxes` in `.atelier/variants.ts`. |
+| Add a new global axis | Add it to `variantAxes` in `atelier/variants.ts`. |
 | Have a frame react visually to an axis | Add the key to `meta.variants` and destructure `({ variants })` in render. |
-| Add a new screen-level flow | Create `.atelier/scenes/<Name>.scene.tsx` exporting `meta` + a `SceneDef` default. |
+| Add a new screen-level flow | Create `atelier/scenes/<Name>.scene.tsx` exporting `meta` + a `SceneDef` default (no app imports: scene files run in the workbench document). |
 | Gate a node by role | Add `gate: ({ variants }) => …` and `fallback: '<otherNodeId>'`. |
-| Make a submit button show frame transitions | Ensure the component imports `@/components/ui/Button`; declare `outcomes` on the node, each pointing at a *different* frame. |
+| Make an action advance the scene | Give the outcome the `href` the action navigates to, or dispatch it with `useSceneOutcome()`; each outcome points at a *different* frame. |
 | Let users preview "other states" of the entry frame | Don't add outcomes for it — declare those states on the frame and let the StateBar at the top of the canvas handle them. |
 | Preview a target-frame state that isn't reachable from this node | Declare the state on the frame, leave it out of `outcomes`. Users reach it via the StateBar after they're on the target frame. |

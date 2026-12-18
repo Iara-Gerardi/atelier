@@ -4,8 +4,7 @@ export type { VariantAxis, VariantValue }
 
 /**
  * Atelier's own fallback registry: no axes. The preview replaces this module
- * with the project's `atelier/variants.ts` (or legacy `.atelier/variants.ts`)
- * when one exists, so workbench code always reads the project's axes from
+ * with the project's `atelier/variants.ts` when one exists, so workbench code always reads the project's axes from
  * here. Keep the runtime exports (`variantAxes`, `defaultVariants`,
  * `describeValue`) in sync with the virtual module in `vite.atelier.config.ts`.
  *

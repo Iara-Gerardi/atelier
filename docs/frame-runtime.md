@@ -38,6 +38,7 @@ How the workbench runs project code. User-facing summary: README, "How a frame r
 - A new kind of document adds a mode in `runtime/entry.ts` and keeps the rule: guards first, project imports after.
 - Thumbnails (capture documents) and receipts (`ai/tools/project-graph/capture.ts`) classify with `classifyOutcome` and read network and navigation facts from the same runtime (`window.__atelier`), not from heuristics of their own.
 - Playwright can address a live frame as `page.frameLocator('iframe[data-atelier-frame-host]')`, scoped to the whole frame `body` so portals are included.
+- Outside the browser, wait for `iframe[data-atelier-frame-host][data-atelier-settled]` and read `data-atelier-outcome` (MCP `navigate_to_frame`, the e2e harness) instead of sleeping.
 
 ## Process isolation (trade-off)
 
