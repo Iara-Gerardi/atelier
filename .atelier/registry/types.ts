@@ -189,10 +189,13 @@ export interface ProviderProps {
  * than the node's own. Same-frame state navigation belongs on the StateBar at
  * the top of the canvas, not in this dropdown.
  *
- * The mocked `@/components/ui/Button` reads the active node's outcomes and
- * renders a split button whose primary face keeps the real label and fires the
- * outcome marked `default: true`; the caret menu lists the others. Each
- * outcome's `state` is the initial state shown on the target `frame`.
+ * A dispatched outcome moves the scene to its target node (`to`, or the node
+ * inferred from `frame`/`state`), whose outcomes apply next. Every dispatch,
+ * ignored navigation and no-op is listed in the scene log.
+ *
+ * Components inside the frame reach the outcomes through
+ * `useSceneOutcome()` from `@iaragerardi/atelier/scene` (for example a mocked
+ * button that renders a split button; see the scenes guide).
  */
 export interface Outcome {
   id: string
@@ -200,19 +203,29 @@ export interface Outcome {
   frame: string
   /** Initial state shown on the target `frame` after dispatch. */
   state: StateKey
+  /**
+   * Node the scene moves to. Default: the node whose id is this outcome's id
+   * and shows `frame`, else the only node showing `frame` and `state`, else
+   * the only node showing `frame`. Without one the scene stays on the current
+   * node and only shows `frame`/`state`.
+   */
+  to?: string
   /** Plain-language explanation of why this outcome exists. */
   description: string
   /**
    * Plain-language description of the user action that fires this outcome.
    * The literal `'auto'` marks an outcome the frame dispatches itself (via
-   * `useSceneOutcome().dispatch`); auto outcomes are hidden from the menu.
+   * `useSceneOutcome()?.dispatch(id)`); auto outcomes are hidden from the menu.
    */
   trigger: string | 'auto'
   /**
    * Route this outcome corresponds to. Any navigation from the frame document
    * (`<Link>`, `<a>`, `router.push`, form submit, `location.assign`,
-   * `redirect()`) to this href dispatches the outcome. Matched exactly first,
-   * then by prefix.
+   * `redirect()`) that matches it dispatches the outcome. Matching ignores the
+   * app's `basePath`, a leading locale segment, trailing slashes and the
+   * hash; `[id]`, `[...slug]` and `[[...slug]]` segments match like Next.js
+   * routes; the query only counts when this href has one. `/` matches only
+   * `/`. The most specific match wins.
    */
   href?: string
   /** Primary face of the split button (one per node). */

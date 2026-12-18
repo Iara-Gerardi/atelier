@@ -39,7 +39,8 @@ export interface FrameHostProps {
    * (e.g. `dispatched success`). Without a handler it is logged as blocked.
    */
   onNavigate?: (href: string, via: NavigationVia) => string
-  onDispatch?: (outcomeId: string) => void
+  /** An outcome dispatched by frame code (scene Button, `useSceneOutcome`). Returns the log line. */
+  onDispatch?: (outcomeId: string) => string | void
 }
 
 const MAX_LOG = 300
@@ -174,10 +175,11 @@ export default function FrameHost({
           append({ kind: 'navigation', severity: outcome.startsWith('dispatched') ? 'info' : 'warning', text: `${message.via} → ${message.href}: ${outcome}` })
           break
         }
-        case 'dispatch':
-          append({ kind: 'navigation', severity: 'info', text: `dispatch ${message.outcomeId}` })
-          onDispatchRef.current?.(message.outcomeId)
+        case 'dispatch': {
+          const result = onDispatchRef.current?.(message.outcomeId) ?? 'not in a scene'
+          append({ kind: 'navigation', severity: result.startsWith('dispatched') ? 'info' : 'warning', text: `dispatch ${message.outcomeId}: ${result}` })
           break
+        }
         case 'blocked':
           append({ kind: 'blocked', severity: 'warning', text: `${message.api} blocked${message.detail ? `: ${message.detail}` : ''}` })
           break

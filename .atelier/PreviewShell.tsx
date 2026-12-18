@@ -10,7 +10,8 @@ import CanvasGrid from './CanvasGrid'
 import VariantBar from './VariantBar'
 import { sceneVariantKeys } from './sceneVariants'
 import ScanStatus from './ScanStatus'
-import SceneCanvas from './SceneCanvas'
+import SceneCanvas, { type DispatchSource, type SceneLogEntry } from './SceneCanvas'
+import { applyOutcome } from './sceneRouting'
 import SceneGraph from './SceneGraph'
 import { useManifest } from './host/useManifest'
 
@@ -239,6 +240,10 @@ function WorkbenchView({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad:
     ...defaultVariants, ...parseVariantsParam(new URLSearchParams(location.search).get('v')),
   }))
   const [canvasFocus, setCanvasFocus] = useState<{ frameName: string; seq: number } | null>(null)
+  const [sceneLog, setSceneLog] = useState<SceneLogEntry[]>([])
+  const appendSceneLog = useCallback((entry: Omit<SceneLogEntry, 'at'>) => {
+    setSceneLog((previous) => [...previous.slice(-199), { ...entry, at: Date.now() }])
+  }, [])
 
   // A18: navigation-level changes push a history entry, tweaks (variants,
   // viewport) replace it; Back/Forward restore the selection from the URL.
@@ -296,6 +301,7 @@ function WorkbenchView({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad:
   }
 
   function selectScene(scene: SceneEntry) {
+    setSceneLog([])
     setSelection((prev) => ({
       ...prev, mode: 'scene', scene: scene.name, nodeId: scene.scene.initial,
       sceneFrame: undefined, sceneState: undefined, overview: false,
@@ -308,18 +314,36 @@ function WorkbenchView({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad:
     setSelection((prev) => ({ ...prev, nodeId, sceneFrame: undefined, sceneState: undefined, overview: false }))
   }
 
-  function handleDispatch(outcomeId: string) {
-    if (!activeScene) return
+  /**
+   * Dispatch an outcome of the current node (A10): move to its target node
+   * (`to`, or the node inferred from its frame and state), apply its variant
+   * flips, and log the transition, including no-ops.
+   */
+  function handleDispatch(outcomeId: string, source: DispatchSource): string {
+    if (!activeScene) return 'ignored: no active scene'
     const node = activeScene.scene.nodes[selection.nodeId]
     const outcome = node?.outcomes?.find((o) => o.id === outcomeId)
-    if (!outcome) return
+    if (!outcome) {
+      const result = `ignored: node ${selection.nodeId} has no outcome "${outcomeId}"`
+      appendSceneLog({ ...source, result, severity: 'warning' })
+      return result
+    }
+    const transition = applyOutcome(
+      activeScene.scene,
+      { nodeId: selection.nodeId, frame: selection.sceneFrame, state: selection.sceneState },
+      outcome,
+    )
+    appendSceneLog({ ...source, result: transition.result, severity: transition.noop ? 'warning' : 'info' })
     if (outcome.set) setVariants((prev) => ({ ...prev, ...outcome.set }) as VariantValues)
-    setSelection((prev) => ({
-      ...prev,
-      nodeId: activeScene.category === 'Auto' && activeScene.scene.nodes[outcomeId]?.frame === outcome.frame ? outcomeId : prev.nodeId,
-      sceneFrame: outcome.frame,
-      sceneState: outcome.state,
-    }))
+    if (!transition.noop) {
+      setSelection((prev) => ({
+        ...prev,
+        nodeId: transition.position.nodeId,
+        sceneFrame: transition.position.frame,
+        sceneState: transition.position.state,
+      }))
+    }
+    return transition.result
   }
 
   function handleSceneStateChange(stateKey: StateKey) {
@@ -332,6 +356,7 @@ function WorkbenchView({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad:
 
   function restartScene() {
     if (!activeScene) return
+    appendSceneLog({ via: 'restart', result: `back to node ${activeScene.scene.initial}`, severity: 'info' })
     setSelection((prev) => ({ ...prev, nodeId: activeScene.scene.initial, sceneFrame: undefined, sceneState: undefined }))
   }
 
@@ -513,6 +538,8 @@ function WorkbenchView({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad:
               viewport={sceneViewport}
               onViewportChange={setViewport}
               onDispatch={handleDispatch}
+              onSceneLog={appendSceneLog}
+              sceneLog={sceneLog}
               onStateChange={handleSceneStateChange}
               onRestart={restartScene}
               onNavigateNode={navigateNode}

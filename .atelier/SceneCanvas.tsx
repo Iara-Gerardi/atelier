@@ -1,8 +1,22 @@
 import type { FrameViewport, Outcome, SceneEntry, SceneNode, StateKey } from './registry/types'
 import type { FrameInfo, NavigationVia } from './runtime/protocol'
-import type { VariantValues } from './variants'
+import { useState } from 'react'
+import { variantAxes, type VariantValues } from './variants'
 import FrameHost from './host/FrameHost'
 import StateBar from './StateBar'
+import { matchOutcomeByHref, workbenchRouting } from './sceneRouting'
+
+/** One line of the scene log: what the frame tried and what the workbench did. */
+export interface SceneLogEntry {
+  at: number
+  /** `link`, `anchor`, `router`, `form`, `location`, `redirect`, `dispatch` (button / useSceneOutcome), `restart`. */
+  via: string
+  href?: string
+  result: string
+  severity: 'info' | 'warning'
+}
+
+export type DispatchSource = { via: string; href?: string }
 
 interface SceneCanvasProps {
   scene: SceneEntry
@@ -15,7 +29,11 @@ interface SceneCanvasProps {
   variants: VariantValues
   viewport: FrameViewport
   onViewportChange: (viewport: FrameViewport) => void
-  onDispatch: (outcomeId: string) => void
+  /** Dispatch an outcome of the current node; returns the scene-log line. */
+  onDispatch: (outcomeId: string, source: DispatchSource) => string
+  /** Record a navigation that dispatched nothing. */
+  onSceneLog: (entry: Omit<SceneLogEntry, 'at'>) => void
+  sceneLog: readonly SceneLogEntry[]
   onStateChange: (state: StateKey) => void
   onRestart: () => void
   /** Navigate the scene to a node (clears any outcome override). */
@@ -58,15 +76,6 @@ function visibleOutcomes(node: SceneNode, currentFrame: string): Outcome[] {
   return (node.outcomes ?? []).filter((o) => o.frame !== currentFrame)
 }
 
-/**
- * Outcome whose `href` matches a navigation target: exact match first, then
- * prefix. (Kept as is for now; locale/basePath/dynamic-segment matching is
- * tracked separately.)
- */
-export function matchOutcomeByHref(outcomes: readonly Outcome[], target: string): Outcome | undefined {
-  return outcomes.find((o) => o.href === target) ?? outcomes.find((o) => o.href && target.startsWith(o.href))
-}
-
 function ErrorPanel({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex flex-1 items-center justify-center bg-white p-10 text-sm text-gray-500">
@@ -85,10 +94,13 @@ export default function SceneCanvas({
   viewport,
   onViewportChange,
   onDispatch,
+  onSceneLog,
+  sceneLog,
   onStateChange,
   onRestart,
   onNavigateNode,
 }: SceneCanvasProps) {
+  const [logOpen, setLogOpen] = useState(false)
   const intendedNode = scene.scene.nodes[currentNodeId]
 
   if (!intendedNode) {
@@ -176,16 +188,33 @@ export default function SceneCanvas({
 
   /**
    * A navigation from the frame document (Link, anchor, router, form,
-   * location, redirect). Dispatches the matching outcome or explains why not.
+   * location, redirect). Dispatches the most specific outcome whose `href`
+   * matches (basePath, locale prefix, dynamic segments and query normalized),
+   * or logs why none did.
    */
   function handleNavigate(href: string, via: NavigationVia): string {
-    const match = matchOutcomeByHref(outcomesForContext, href)
+    const routing = workbenchRouting(variantAxes.locale?.values.map((v) => v.value) ?? [])
+    const match = matchOutcomeByHref(outcomesForContext, href, routing)
     if (!match) {
       const candidates = outcomesForContext.map((o) => o.href).filter(Boolean)
-      return `ignored: no outcome matches ${href}${candidates.length ? ` (candidates: ${candidates.join(', ')})` : ''}`
+      const hidden = (intendedNode.outcomes ?? []).filter((o) => o.href && o.frame === frameName).map((o) => o.id)
+      const reason = redirected
+        ? `ignored: node ${currentNodeId} is gated; no outcome applies to ${href}`
+        : `ignored: no outcome matches ${href}${candidates.length ? ` (candidates: ${candidates.join(', ')})` : ' (this node has no outcome with an href)'}`
+          + (hidden.length ? `; outcomes targeting the shown frame are skipped: ${hidden.join(', ')}` : '')
+      onSceneLog({ via, href, result: reason, severity: 'warning' })
+      return reason
     }
-    onDispatch(match.id)
-    return `dispatched ${match.id} (${via})`
+    return onDispatch(match.outcome.id, { via, href })
+  }
+
+  function handleFrameDispatch(outcomeId: string): string {
+    if (!outcomesForContext.some((o) => o.id === outcomeId)) {
+      const reason = `ignored: node ${renderedNodeId} has no outcome "${outcomeId}" for ${frameName}`
+      onSceneLog({ via: 'dispatch', result: reason, severity: 'warning' })
+      return reason
+    }
+    return onDispatch(outcomeId, { via: 'dispatch' })
   }
 
   const atInitial =
@@ -236,11 +265,20 @@ export default function SceneCanvas({
         )}
         <button
           type="button"
+          aria-expanded={logOpen}
+          onClick={() => setLogOpen((open) => !open)}
+          title="Dispatched, ignored and no-op transitions of this scene"
+          className={`ml-auto rounded-md px-1.5 py-0.5 transition-colors hover:bg-gray-200/70 ${sceneLog.some((e) => e.severity === 'warning') ? 'text-amber-700' : 'text-gray-500'}`}
+        >
+          Scene log{sceneLog.length ? ` (${sceneLog.length})` : ''}
+        </button>
+        <button
+          type="button"
           onClick={onRestart}
           disabled={atInitial}
           aria-label="Restart scene"
           title="Restart scene"
-          className="ml-auto rounded-md p-1 text-gray-500 transition-colors hover:bg-gray-200/70 hover:text-gray-800 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-500"
+          className="rounded-md p-1 text-gray-500 transition-colors hover:bg-gray-200/70 hover:text-gray-800 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-gray-500"
         >
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path
@@ -253,6 +291,18 @@ export default function SceneCanvas({
           </svg>
         </button>
       </div>
+
+      {logOpen && (
+        <div role="log" aria-label="Scene log" className="max-h-40 shrink-0 overflow-auto border-b border-gray-100 bg-white px-4 py-2 font-mono text-[11px] leading-5">
+          {sceneLog.length === 0 && <p className="text-gray-400">No transitions yet. Navigations and outcome dispatches from the frame appear here.</p>}
+          {sceneLog.map((entry, index) => (
+            <p key={index} className={entry.severity === 'warning' ? 'text-amber-800' : 'text-gray-600'}>
+              <span className="mr-2 text-gray-400">{entry.via}</span>
+              {entry.href ? `${entry.href}: ` : ''}{entry.result}
+            </p>
+          ))}
+        </div>
+      )}
 
       {availableStates.length > 1 && (
         <StateBar
@@ -271,7 +321,7 @@ export default function SceneCanvas({
         onViewportChange={onViewportChange}
         scene={{ name: scene.name, node: renderedNodeId, outcomes: outcomesForContext }}
         onNavigate={handleNavigate}
-        onDispatch={onDispatch}
+        onDispatch={handleFrameDispatch}
       />
     </div>
   )

@@ -280,7 +280,11 @@ export default defineConfig(async (env) => {
       tsconfigPathsPlugin(root),
     ],
     // CSS: the host's own PostCSS config (e.g. Tailwind) applies to its styles.
-    define: envDefine(env.mode, root, atelier.envPrefixes),
+    define: {
+      ...envDefine(env.mode, root, atelier.envPrefixes),
+      // Scene href matching (A10): the app's basePath and locale prefixes.
+      __ATELIER_ROUTING__: JSON.stringify(atelier.routing),
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: [
