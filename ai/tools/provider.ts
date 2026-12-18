@@ -1,7 +1,7 @@
 import { readPath } from './layout'
 import path from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
-import { loadProjectEnvKeys } from './env'
+import { readProjectEnv } from './env'
 import { loadOptional } from './optional'
 
 /**
@@ -13,10 +13,15 @@ import { loadOptional } from './optional'
  *    single key. Model ids are `provider/model` (e.g. `openai/gpt-5.5`).
  *  - a direct provider (`openai`, `anthropic`, `google`, ...): the matching
  *    `@ai-sdk/<provider>` package is loaded lazily and called with the user's own
- *    key. Model ids are bare (e.g. `gpt-5.5`, `claude-3-7-sonnet`).
+ *    key. Model ids are bare (e.g. `gpt-5.5`, `claude-sonnet-4-5`).
  *
  * The active choice is read from `atelier/ai.config.json` (written by
- * `npx atelier setup`) and may be overridden per call.
+ * `npx atelier setup`) and may be overridden per call. Its presence is the
+ * project's consent to send discovery evidence to a model (`hasAiConsent`).
+ *
+ * Keys are read per project root from the environment or its `.env*` files,
+ * only the configured provider's variable, and passed to the provider client
+ * explicitly: Atelier never copies a project's environment into its process.
  *
  * The `ai` package is an optional peer dependency: it is loaded only when a
  * model is actually called, so local analysis works without it.
@@ -50,7 +55,15 @@ const DIRECT_PROVIDERS: Record<string, DirectProviderSpec> = {
   },
 }
 
-const gatewayDefaultModel = () => process.env.AI_GATEWAY_MODEL ?? 'openai/gpt-5.5'
+const GATEWAY_DEFAULT_MODEL = 'openai/gpt-5.5'
+
+/** Default model per direct provider; ids accepted by each provider's API. */
+export const DEFAULT_MODELS: Readonly<Record<string, string>> = {
+  gateway: GATEWAY_DEFAULT_MODEL,
+  openai: 'gpt-5.5',
+  anthropic: 'claude-sonnet-4-5',
+  google: 'gemini-2.5-flash',
+}
 
 /** The only variables Atelier reads from the project's `.env*` files for model access. */
 const PROVIDER_ENV_KEYS = [
@@ -61,8 +74,8 @@ const PROVIDER_ENV_KEYS = [
   ...Object.values(DIRECT_PROVIDERS).map(spec => spec.apiKeyEnv),
 ]
 
-function ensureProjectEnvLoaded(rootDir: string, extraKeys: string[] = []): void {
-  loadProjectEnvKeys(rootDir, [...PROVIDER_ENV_KEYS, ...extraKeys])
+function projectEnv(rootDir: string, keys: string[]): Record<string, string> {
+  return readProjectEnv(rootDir, keys)
 }
 
 /**
@@ -70,18 +83,21 @@ function ensureProjectEnvLoaded(rootDir: string, extraKeys: string[] = []): void
  * overrides, `atelier/ai.config.json`, then built-in gateway defaults.
  */
 export function resolveAiConfig(rootDir: string = process.cwd()): AtelierAiConfig {
-  ensureProjectEnvLoaded(rootDir)
-
+  const env = projectEnv(rootDir, PROVIDER_ENV_KEYS)
   const fileConfig = readConfigFile(rootDir)
-  if (fileConfig?.apiKeyEnv) ensureProjectEnvLoaded(rootDir, [fileConfig.apiKeyEnv])
-  const provider = process.env.ATELIER_AI_PROVIDER ?? fileConfig?.provider ?? 'gateway'
+  const provider = env.ATELIER_AI_PROVIDER ?? fileConfig?.provider ?? 'gateway'
   const model =
-    process.env.ATELIER_AI_MODEL ??
+    env.ATELIER_AI_MODEL ??
     fileConfig?.model ??
-    (provider === 'gateway' ? gatewayDefaultModel() : defaultModelFor(provider))
+    (provider === 'gateway' ? env.AI_GATEWAY_MODEL ?? GATEWAY_DEFAULT_MODEL : defaultModelFor(provider))
   const apiKeyEnv = fileConfig?.apiKeyEnv ?? defaultApiKeyEnvFor(provider)
 
   return { provider, model, apiKeyEnv }
+}
+
+/** `atelier setup` writes `ai.config.json`; until then, commands never call a model on their own. */
+export function hasAiConsent(rootDir: string = process.cwd()): boolean {
+  return existsSync(readPath(rootDir, 'ai.config.json'))
 }
 
 function readConfigFile(rootDir: string): Partial<AtelierAiConfig> | null {
@@ -102,16 +118,7 @@ function defaultApiKeyEnvFor(provider: string): string {
 }
 
 function defaultModelFor(provider: string): string {
-  switch (provider) {
-    case 'openai':
-      return 'gpt-5.5'
-    case 'anthropic':
-      return 'claude-3-7-sonnet'
-    case 'google':
-      return 'gemini-2.0-flash'
-    default:
-      return gatewayDefaultModel()
-  }
+  return DEFAULT_MODELS[provider] ?? GATEWAY_DEFAULT_MODEL
 }
 
 /** The effective default model, used as a fallback when no model is supplied. */
@@ -119,26 +126,17 @@ export function resolveDefaultModel(rootDir: string = process.cwd()): string {
   return resolveAiConfig(rootDir).model
 }
 
-/** Throw a clear, actionable error when the active provider's key is missing. */
+/** The active provider's key, read from the environment or the project's `.env*` files. */
+function apiKeyFor(config: AtelierAiConfig, rootDir: string): string | undefined {
+  return projectEnv(rootDir, [config.apiKeyEnv])[config.apiKeyEnv]
+}
+
+/** Throw a clear, actionable error when the active provider's key is missing. Only that provider's variable counts. */
 export function ensureApiKeyPresent(config: AtelierAiConfig, rootDir: string = process.cwd()): void {
-  ensureProjectEnvLoaded(rootDir, [config.apiKeyEnv])
-
-  if (config.provider === 'gateway') {
-    const hasGatewayKey = Boolean(process.env.AI_GATEWAY_API_KEY)
-    const hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY)
-    if (!hasGatewayKey && !hasOpenAiKey) {
-      throw new Error(
-        'Missing API key. Set AI_GATEWAY_API_KEY (or OPENAI_API_KEY) in your environment or .env.local. Run `npx atelier setup --provider <name>` to configure your provider.'
-      )
-    }
-    return
-  }
-
-  if (!process.env[config.apiKeyEnv]) {
-    throw new Error(
-      `Missing API key for provider "${config.provider}". Set ${config.apiKeyEnv} in your environment or .env.local. Run \`npx atelier setup --provider <name> --force\` to reconfigure.`
-    )
-  }
+  if (apiKeyFor(config, rootDir)) return
+  throw new Error(
+    `Missing API key for provider "${config.provider}". Set ${config.apiKeyEnv} in your environment or .env.local. Run \`npx atelier setup --provider <name> --force\` to reconfigure.`
+  )
 }
 
 type AiModule = typeof import('ai')
@@ -158,9 +156,9 @@ async function withDevtools(ai: AiModule, model: Parameters<AiModule['wrapLangua
   return ai.wrapLanguageModel({ model, middleware: devToolsMiddleware() })
 }
 
-async function createProviderModel(ai: AiModule, config: AtelierAiConfig, model: string) {
+async function createProviderModel(ai: AiModule, config: AtelierAiConfig, model: string, apiKey: string) {
   if (config.provider === 'gateway') {
-    return withDevtools(ai, ai.gateway(model))
+    return withDevtools(ai, ai.createGateway({ apiKey })(model))
   }
 
   const spec = DIRECT_PROVIDERS[config.provider]
@@ -186,7 +184,7 @@ async function createProviderModel(ai: AiModule, config: AtelierAiConfig, model:
     throw new Error(`${spec.pkg} does not export ${spec.factory}().`)
   }
 
-  const client = factory({ apiKey: process.env[config.apiKeyEnv] })
+  const client = factory({ apiKey })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return withDevtools(ai, client(model) as any)
 }
@@ -210,7 +208,7 @@ export async function generateAtelierText(params: {
 
   const ai = await loadAi()
   const result = await ai.generateText({
-    model: await createProviderModel(ai, config, model),
+    model: await createProviderModel(ai, config, model, apiKeyFor(config, rootDir)!),
     prompt: params.prompt,
     maxOutputTokens: params.maxOutputTokens,
     maxRetries: params.maxRetries,

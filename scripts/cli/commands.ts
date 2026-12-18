@@ -43,14 +43,15 @@ export const COMMANDS: CommandSpec[] = [
     usage: 'npx atelier init [options]',
     passRoot: true,
     options: [
-      { name: 'static', type: 'boolean', description: 'Local analysis only; never call a model.' },
+      { name: 'static', type: 'boolean', description: 'Local analysis only; never call a model (the default until `atelier setup` or --ai).' },
+      { name: 'ai', type: 'boolean', description: 'Send discovery evidence (routes, names, link text, render conditions; no file contents) to the configured model for this run.' },
       model,
-      { name: 'decisions', type: 'string', value: '<jev|gemini|off>', description: 'Decision engine used to score model proposals. Default: off.' },
+      { name: 'decisions', type: 'string', value: '<jev|off>', description: 'Score model proposals with TypeSafe Jev (needs TYPESAFE_API_KEY). Default: off.' },
       { name: 'refresh', type: 'boolean', description: 'Run discovery again even if the graph has not changed.' },
       { name: 'json', type: 'boolean', description: 'Print the discovery result as JSON.' },
       root,
     ],
-    examples: ['npx atelier init', 'npx atelier init --static'],
+    examples: ['npx atelier init', 'npx atelier init --ai'],
     load: () => import('../atelier-init'),
   },
   {
