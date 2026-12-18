@@ -5,10 +5,6 @@ import type { Browser, Page } from 'playwright'
 import { z } from 'zod'
 import { generateFrameInputSchema, runGenerateFrame } from '../../ai/tools/generate-frame'
 import { generateSceneInputSchema, runGenerateScene } from '../../ai/tools/generate-scene'
-import {
-  generateStateManifestInputSchema,
-  runGenerateStateManifest,
-} from '../../ai/tools/generate-states'
 import { runProjectScan } from '../../ai/tools/project-graph/run'
 import { buildFrameCatalog } from '../../ai/tools/scene-generator/infer'
 import { scanProject } from '../../ai/tools/project-graph/scan'
@@ -272,115 +268,23 @@ server.tool(
 
 server.tool(
   'generate_frame',
-  'Generate a strongly-typed Atelier frame from one source component file. Use mode=preview to inspect output without writing files, or mode=write to create/update the frame under atelier/frames/.',
+  'Generate an Atelier frame for one source file (any folder) with the same pipeline as `atelier init`: states from props, usages, contexts and requests, with provenance and skip reasons. Use mode=preview to inspect the output, or mode=write to create atelier/frames/<Name>.frame.tsx. Existing files are only replaced with force=true.',
   {
     componentPath: generateFrameInputSchema.shape.componentPath,
-    componentName: generateFrameInputSchema.shape.componentName,
-    category: generateFrameInputSchema.shape.category,
-    tags: generateFrameInputSchema.shape.tags,
-    stateHints: generateFrameInputSchema.shape.stateHints,
-    variants: generateFrameInputSchema.shape.variants,
     mode: generateFrameInputSchema.shape.mode,
     outputPath: generateFrameInputSchema.shape.outputPath,
-    model: generateFrameInputSchema.shape.model,
+    force: generateFrameInputSchema.shape.force,
   },
   async (input) => {
-    const result = await runGenerateFrame(input, { rootDir: ROOT, calledFrom: 'mcp' })
-    const header = [
+    const result = await runGenerateFrame(input, { rootDir: ROOT })
+    const lines = [
       `Mode: ${result.mode}`,
-      `Output path: ${result.outputPath}`,
       `Component path: ${result.componentPath}`,
-      `Model: ${result.model}`,
+      ...result.skipped.map(item => `Skipped ${item.id} (${item.reason}): ${item.detail}`),
       '',
-    ].join('\n')
-
-    const text =
-      result.mode === 'preview'
-        ? `${header}${result.frameSource}`
-        : `${header}Frame file written successfully.`
-
-    return { content: [{ type: 'text', text }] }
-  }
-)
-
-// generate_frame_from_chat ---------------------------------------------------
-
-server.tool(
-  'generate_frame_from_chat',
-  'Chat-friendly wrapper for generate_frame that accepts a component name and infers components/<name>.tsx. Use mode=preview to inspect output or mode=write to create/update a frame under atelier/frames/.',
-  {
-    componentName: z
-      .string()
-      .min(1)
-      .describe('Component file base name under components/ (for example "StatusCard").'),
-    category: generateFrameInputSchema.shape.category,
-    tags: generateFrameInputSchema.shape.tags,
-    stateHints: generateFrameInputSchema.shape.stateHints,
-    variants: generateFrameInputSchema.shape.variants,
-    mode: generateFrameInputSchema.shape.mode,
-    outputPath: generateFrameInputSchema.shape.outputPath,
-    model: generateFrameInputSchema.shape.model,
-  },
-  async ({ componentName, ...input }) => {
-    const normalizedComponentName = componentName.replace(/\.(tsx|ts|jsx|js)$/i, '')
-    const componentPath = `components/${normalizedComponentName}.tsx`
-    const result = await runGenerateFrame(
-      {
-        ...input,
-        componentName: normalizedComponentName,
-        componentPath,
-      },
-      { rootDir: ROOT, calledFrom: 'mcp' }
-    )
-
-    const header = [
-      `Mode: ${result.mode}`,
-      `Output path: ${result.outputPath}`,
-      `Component path: ${result.componentPath}`,
-      `Model: ${result.model}`,
-      '',
-    ].join('\n')
-
-    const text =
-      result.mode === 'preview'
-        ? `${header}${result.frameSource}`
-        : `${header}Frame file written successfully.`
-    return { content: [{ type: 'text', text }] }
-  }
-)
-
-// generate_states -----------------------------------------------------------
-
-server.tool(
-  'generate_states',
-  'Cheaply extract React component state candidates with the TypeScript AST, validate every candidate with Jev in one AI SDK request, and preview or write a YAML manifest under atelier/states/.',
-  {
-    componentPath: generateStateManifestInputSchema.shape.componentPath,
-    componentName: generateStateManifestInputSchema.shape.componentName,
-    mode: generateStateManifestInputSchema.shape.mode,
-    outputPath: generateStateManifestInputSchema.shape.outputPath,
-    review: generateStateManifestInputSchema.shape.review,
-    threshold: generateStateManifestInputSchema.shape.threshold,
-    model: generateStateManifestInputSchema.shape.model,
-  },
-  async (input) => {
-    const result = await runGenerateStateManifest(input, {
-      rootDir: ROOT,
-      calledFrom: 'mcp',
-    })
-    const header = [
-      `Mode: ${result.mode}`,
-      `Output path: ${result.outputPath}`,
-      `Component path: ${result.componentPath}`,
-      `Candidates: ${result.manifest.summary.candidates}`,
-      `Valid: ${result.manifest.summary.valid ?? 'not reviewed'}`,
-      '',
-    ].join('\n')
-    const text =
-      result.mode === 'preview'
-        ? `${header}${result.yaml}`
-        : `${header}State manifest written successfully.`
-    return { content: [{ type: 'text', text }] }
+      ...result.files.map(file => result.mode === 'preview' ? `// ${file.path}\n${file.text}` : `Wrote ${file.path}`),
+    ]
+    return { content: [{ type: 'text', text: lines.join('\n') }] }
   }
 )
 

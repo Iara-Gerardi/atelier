@@ -24,6 +24,7 @@ export const generateSceneInputSchema = z.object({
     .default([])
     .describe('Frame names this scene may wire together. Empty means any registered frame is allowed.'),
   mode: z.enum(['preview', 'write']).default('preview'),
+  force: z.boolean().default(false).describe('Replace an existing scene file.'),
   outputPath: z
     .string()
     .min(1)

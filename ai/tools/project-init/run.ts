@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { ensureApiKeyPresent, hasAiConsent, resolveAiConfig } from '../provider'
 import { readJson, runProjectScan, writeJson } from '../project-graph/run'
+import type { ProjectGraph } from '../project-graph/types'
 import { EXTRACTOR_VERSION } from '../project-graph/scan'
 import { hash, readSources, sourceFingerprint } from '../project-graph/source'
 import { collectInitEvidence, nextRoute } from './evidence'
@@ -100,9 +101,8 @@ function modelFor(root: string, options: InitOptions): { provider: string; model
   return { provider: config.provider, model: options.model ?? process.env.ATELIER_INIT_MODEL ?? lowCostModels[config.provider] ?? config.model }
 }
 
-export async function runAtelierInit(options: InitOptions = {}): Promise<InitResult> {
-  const root = path.resolve(options.rootDir ?? process.cwd())
-  const output = path.join(atelierDir(root), 'generated/init.json')
+/** Scan the project (writing graph.json) and analyze every source file for generation. */
+export async function scanForDiscovery(root: string) {
   const analyses = new Map<string, FileAnalysis>()
   const facts = new Map<string, AxisFacts>()
   const { graph } = await runProjectScan({
@@ -115,6 +115,35 @@ export async function runAtelierInit(options: InitOptions = {}): Promise<InitRes
       }
     },
   })
+  return { graph, analyses, facts }
+}
+
+/** Global axes and navigation/state evidence; screens whose page cannot be previewed are marked blocked. */
+export function collectDiscovery(root: string, graph: ProjectGraph, analyses: Map<string, FileAnalysis>, facts: Map<string, AxisFacts>) {
+  const index = new ProjectIndex(analyses, new Set())
+  const providers = providersOwnership(readPath(root, 'providers.tsx'), isGeneratedPreview)
+  const atelier = path.relative(root, atelierDir(root)).split(path.sep).join('/')
+  const screens = Object.keys(graph.files).flatMap(file => {
+    const route = nextRoute(file)
+    return route === undefined ? [] : [{ file, route }]
+  })
+  const axes = discoverAxes({ root, analyses, facts, index, screens, declared: graph.variants, canWriteProviders: providers !== 'user', atelier })
+  const evidence = collectInitEvidence(root, graph, { locales: axes.find(axis => axis.key === 'locale')?.values })
+  for (const screen of evidence.screens) {
+    const page = analyses.get(screen.file)?.components.find(item => item.exported === 'default')
+    if (screen.redirect) continue
+    if (!page) { screen.blocked = 'no exported page component'; continue }
+    if (page.async) { screen.blocked = 'the page is an async server component'; continue }
+    const serverOnly = index.runtime(page).serverOnly
+    if (serverOnly) screen.blocked = `it ${serverOnly.reason}`
+  }
+  return { axes, evidence }
+}
+
+export async function runAtelierInit(options: InitOptions = {}): Promise<InitResult> {
+  const root = path.resolve(options.rootDir ?? process.cwd())
+  const output = path.join(atelierDir(root), 'generated/init.json')
+  const { graph, analyses, facts } = await scanForDiscovery(root)
   const inputFiles = graph.files
   async function finish(result: InitResult) {
     if (sourceFingerprint(readSources(root, true), graph.extractorVersion) !== graph.fingerprint) {
@@ -156,28 +185,7 @@ export async function runAtelierInit(options: InitOptions = {}): Promise<InitRes
     }
   }
 
-  // Screens whose page component cannot be previewed never become flow steps.
-  const index = new ProjectIndex(analyses, new Set())
-  const providers = providersOwnership(readPath(root, 'providers.tsx'), isGeneratedPreview)
-  const atelier = path.relative(root, atelierDir(root)).split(path.sep).join('/')
-  const screensForAxes = Object.keys(graph.files).flatMap(file => {
-    const route = nextRoute(file)
-    return route === undefined ? [] : [{ file, route }]
-  })
-  const axes = discoverAxes({
-    root, analyses, facts, index, screens: screensForAxes, declared: graph.variants,
-    canWriteProviders: providers !== 'user', atelier,
-  })
-  const locales = axes.find(axis => axis.key === 'locale')?.values
-  const evidence = collectInitEvidence(root, graph, { locales })
-  for (const screen of evidence.screens) {
-    const page = analyses.get(screen.file)?.components.find(item => item.exported === 'default')
-    if (screen.redirect) continue
-    if (!page) { screen.blocked = 'no exported page component'; continue }
-    if (page.async) { screen.blocked = 'the page is an async server component'; continue }
-    const serverOnly = index.runtime(page).serverOnly
-    if (serverOnly) screen.blocked = `it ${serverOnly.reason}`
-  }
+  const { axes, evidence } = collectDiscovery(root, graph, analyses, facts)
 
   const request = model ? { rootDir: root, model, decisions } : undefined
   if (request) {

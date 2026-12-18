@@ -1,4 +1,4 @@
-import { escapeRegExp, unwrapFence } from '../frame-generator/shared'
+import { escapeRegExp, unwrapFence } from './text'
 import type { FrameCatalogEntry } from './infer'
 
 const TYPE_IMPORT_LINE =

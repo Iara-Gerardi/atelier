@@ -137,7 +137,7 @@ async function smoke(name, opts) {
   let r = atelier(dir, dir, '--help'); check(`[${name}] --help exits 0`, r.status === 0 && /Commands:/.test(r.stdout), out(r))
   r = atelier(dir, dir, 'bogus'); check(`[${name}] unknown command exits 2 and says so on stderr`, r.status === 2 && /unknown command/i.test(r.stderr) && !r.stdout, out(r))
   r = atelier(dir, dir, '--version'); check(`[${name}] --version prints the package version`, r.status === 0 && r.stdout.trim() === pkg.version, out(r))
-  for (const cmd of ['init', 'preview', 'scan', 'coverage', 'catalog', 'setup', 'mcp', 'gen-frame', 'gen-scene', 'gen-states']) {
+  for (const cmd of ['init', 'preview', 'scan', 'coverage', 'catalog', 'setup', 'mcp', 'gen-frame', 'gen-scene']) {
     r = atelier(dir, dir, cmd, '--help')
     check(`[${name}] ${cmd} --help exits 0 without side effects`, r.status === 0 && r.stdout.includes(`npx atelier ${cmd}`) && !/TypeError|ERR_|npm run/.test(out(r)) && !existsSync(atelierDir), out(r))
   }
@@ -167,14 +167,14 @@ async function smoke(name, opts) {
   }
 
   // init: default (no key => local), then --static
-  r = atelier(dir, dir, 'init'); check(`[${name}] init without flags succeeds with no API key`, r.status === 0 && /No API key/.test(out(r)), out(r))
+  r = atelier(dir, dir, 'init'); check(`[${name}] init without flags succeeds and stays local (no model without consent)`, r.status === 0 && /Local analysis only/.test(out(r)), out(r))
   r = atelier(dir, dir, 'init', '--static'); check(`[${name}] init --static succeeds`, r.status === 0, out(r))
   r = atelier(dir, dir, 'scan', '--ci'); check(`[${name}] scan --ci exits 0`, r.status === 0, out(r))
   r = atelier(dir, path.join(dir, base, 'components'), 'scan')
   check(`[${name}] scan from a subdirectory uses the project root`, r.status === 0 && !existsSync(path.join(dir, base, 'components/atelier')), out(r))
   check(`[${name}] scan prints the real generated path`, out(r).includes(`${base}atelier/generated/`), out(r))
   r = atelier(dir, dir, 'gen-frame', '--src', `${base}components/Greeting.tsx`, '--preview')
-  check(`[${name}] gen-frame does not crash loading the environment`, !/loadEnvConfig|Cannot read properties of undefined/.test(out(r)), out(r))
+  check(`[${name}] gen-frame --preview works on a ${base || 'root '}components file with the project alias`, r.status === 0 && /Greeting\.frame\.tsx/.test(out(r)), out(r))
   r = atelier(dir, dir, 'setup'); check(`[${name}] setup without --provider exits 2 and writes nothing`, r.status === 2 && !existsSync(path.join(atelierDir, 'ai.config.json')), out(r))
 
   // Broken import: scan must fail instead of saying "clean".

@@ -65,7 +65,21 @@ async function listFiles(dir: string, relative = ''): Promise<string[]> {
  * context adapters, placeholder media and scenes. Edited files are never
  * overwritten, and nothing is changed when any target is owned by the user.
  */
-export async function writePreviews(root: string, result: InitResult, analyses: Map<string, FileAnalysis>): Promise<PreviewReport> {
+/**
+ * `only` scopes generation to some source files (`atelier gen-frame`): frames
+ * go to `target(name)` instead of `frames/auto/`, nothing else that init owns
+ * (variants, axes, scenes, stale files) is touched, and `write: false` returns
+ * the texts without writing. An existing file at a target is replaced only
+ * with `force`.
+ */
+export interface ScopedGeneration {
+  files: Set<string>
+  target: (name: string) => string
+  write: boolean
+  force: boolean
+}
+
+export async function writePreviews(root: string, result: InitResult, analyses: Map<string, FileAnalysis>, only?: ScopedGeneration): Promise<PreviewReport & { output?: Record<string, string> }> {
   const dir = atelierDir(root)
   const atelier = posix(path.relative(root, dir))
   const report: PreviewReport = { files: [], skipped: [], nonVisual: [], frames: {}, findings: [], scenes: {}, adapters: {} }
@@ -74,7 +88,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
 
   const variantPath = readPath(root, 'variants.ts')
   const previous = await readOptional(variantPath)
-  const ownsVariants = previous === undefined || isGeneratedPreview(previous)
+  const ownsVariants = !only && (previous === undefined || isGeneratedPreview(previous))
   const candidates: AxisCandidate[] = result.variants.candidates ?? []
   if (ownsVariants) {
     const axes = Object.fromEntries(result.variants.definitions.map(axis => [axis.key, {
@@ -100,7 +114,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
   }
   // Axes that apply in previews: declared ones, and promoted ones when variants.ts is Atelier's.
   const active = candidates.filter(axis => axis.status === 'declared' || (axis.status === 'promoted' && ownsVariants))
-  for (const [file, text] of axisFiles(active, { root, atelier })) {
+  for (const [file, text] of only ? [] : axisFiles(active, { root, atelier })) {
     files.set(file, text)
     report.adapters[file] = file === 'axes.tsx' ? { kind: 'axes', adapts: active.map(axis => axis.key) }
       : file === 'providers.tsx' ? { kind: 'providers', adapts: active.filter(axis => axis.adapters.some(item => item === 'hook-mirror' || item === 'next-intl')).map(axis => axis.key) }
@@ -140,7 +154,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
 
   // Contexts that visual candidates need, so adapters are planned once.
   const definitions = result.states.definitions as Definition[]
-  const pending = definitions.filter(item => !item.name)
+  const pending = only ? definitions.filter(item => only.files.has(item.file)) : definitions.filter(item => !item.name)
   const needed = new Set<string>()
   for (const item of pending) {
     for (const component of analyses.get(item.file)?.components ?? []) {
@@ -191,10 +205,10 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
    * component never renames an existing frame.
    */
   const assignNames = (items: Planned[]) => {
-    const taken = new Set(definitions.map(item => item.name).filter((name): name is string => Boolean(name)))
+    const taken = new Set(definitions.filter(item => !only?.files.has(item.file)).map(item => item.name).filter((name): name is string => Boolean(name)))
     const sorted = [...items].sort((a, b) => a.plan.file + '#' + a.plan.exported < b.plan.file + '#' + b.plan.exported ? -1 : 1)
     for (const item of sorted) {
-      const kept = previousName(path.join(dir, item.target))
+      const kept = only ? undefined : previousName(path.join(dir, item.target))
       item.name = kept && !taken.has(kept) ? kept : ''
       if (item.name) taken.add(item.name)
     }
@@ -207,6 +221,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
       item.name = name
       taken.add(name)
     }
+    if (only) for (const item of items) item.target = only.target(item.name)
   }
   const frames = pending.flatMap(plan)
   assignNames(frames)
@@ -291,6 +306,37 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
   for (const [file] of mirrors) {
     files.set(file, mirrors.get(file)!)
     report.adapters[file] = { kind: 'context-mirror', adapts: adapterPlan.mirrors.get(file) ?? [] }
+  }
+
+  if (only) {
+    const output: Record<string, string> = {}
+    for (const [file, body] of files) {
+      const target = path.join(dir, file)
+      const current = await readOptional(target)
+      const text = generatedPreview(body)
+      if (current !== undefined && current !== text && !only.force && (!isGeneratedPreview(current) || file.startsWith('frames/'))) {
+        throw new Error(`${posix(path.relative(root, target))} already exists. Pass --force to replace it.`)
+      }
+      output[file] = text
+    }
+    if (only.write) {
+      for (const [file, text] of Object.entries(output)) {
+        await mkdir(path.dirname(path.join(dir, file)), { recursive: true })
+        await writeFile(path.join(dir, file), text)
+      }
+      // The component now has a frame of its own; its generated auto frame would duplicate the name.
+      for (const item of frames) {
+        const auto = path.join(dir, 'frames/auto/' + hash(item.plan.file + '#' + item.plan.exported).slice(0, 12) + '.frame.tsx')
+        const text = await readOptional(auto)
+        if (text !== undefined && isGeneratedPreview(text)) await unlink(auto)
+      }
+      for (const [name, source] of media.placeholders) {
+        await mkdir(path.join(dir, 'placeholders'), { recursive: true })
+        await copyFile(source, path.join(dir, 'placeholders', name))
+      }
+    }
+    report.files = Object.keys(output)
+    return { ...report, output }
   }
 
   // Scenes from discovered flows.

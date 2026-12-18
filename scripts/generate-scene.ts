@@ -11,6 +11,7 @@ interface CliArgs {
   outputPath?: string
   model?: string
   preview?: boolean
+  force?: boolean
 }
 
 function parseList(value: string): string[] {
@@ -27,6 +28,10 @@ function parseArgs(argv: string[]): CliArgs {
     const token = argv[i]
     if (token === '--preview') {
       parsed.preview = true
+      continue
+    }
+    if (token === '--force') {
+      parsed.force = true
       continue
     }
     if (!token.startsWith('--')) {
@@ -141,6 +146,7 @@ async function main(): Promise<void> {
       frames: args.frames ?? [],
       outputPath: args.outputPath,
       mode: args.preview ? 'preview' : 'write',
+      force: args.force ?? false,
       ...(args.model ? { model: args.model } : {}),
     },
     { calledFrom: 'cli' }

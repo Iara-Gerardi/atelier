@@ -7,6 +7,7 @@ import { runAtelierInit, type InitResult } from './run'
 import { runProjectScan } from '../project-graph/run'
 import { matchRoute, normalizeLink } from './evidence'
 import { staticFlows } from './flows'
+import { runGenerateFrame } from '../frame-generator'
 
 const repo = path.resolve(__dirname, '../../..')
 const fixture = path.join(repo, 'test/fixtures/projects/discovery-app')
@@ -119,6 +120,18 @@ describe('discovery of the discovery-app fixture', () => {
     expect(report.findings).toContainEqual(expect.objectContaining({ code: 'stale-init', severity: 'info' }))
   })
 })
+
+test('B16: gen-frame on a page outside components/ yields the same states as init, and writes nothing in preview', async () => {
+  const root = await project()
+  const init = await runAtelierInit({ rootDir: root, staticOnly: true })
+  const login = Object.values(init.previews!.frames).find(record => record.name === 'LoginPage')!
+  const generated = await runGenerateFrame({ componentPath: 'app/login/page.tsx' }, { rootDir: root })
+  expect(generated.files.map(file => file.path)).toEqual(['atelier/frames/LoginPage.frame.tsx'])
+  const keys = [...generated.files[0].text.matchAll(/^  "([\w-]+)": \{ description/gm)].map(match => match[1])
+  expect(keys).toEqual(login.scenarios.map(item => item.key))
+  expect(metaOf(generated.files[0].text)).toMatchObject({ name: 'LoginPage', route: { pattern: '/login' } })
+  await expect(readFile(path.join(root, 'atelier/frames/LoginPage.frame.tsx'))).rejects.toThrow()
+}, 120_000)
 
 describe('B21: rerun semantics', () => {
   test('a new component with the same name never renames the existing frame', async () => {
