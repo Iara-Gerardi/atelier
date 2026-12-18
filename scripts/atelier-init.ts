@@ -27,7 +27,9 @@ async function main() {
     console.log(JSON.stringify(discovery, null, 2))
     return
   }
-  console.log(`Found ${discovery.scenes.definitions.length} flows, ${Object.keys(discovery.variants.declared).length} declared and ${discovery.variants.definitions.length} proposed global variants, and ${discovery.states.definitions.length} frames or frame candidates.`)
+  const axes = discovery.variants.candidates
+  console.log(`Found ${discovery.scenes.definitions.length} flows (${discovery.scenes.globalNav} shared-navigation links kept as edges), ${Object.keys(discovery.variants.declared).length} declared and ${discovery.variants.definitions.length} promoted global axes, and ${discovery.states.definitions.length} frames or frame candidates.`)
+  for (const axis of axes) console.log(`  axis ${axis.key} [${axis.values.join(', ')}] ${axis.status}${axis.reason ? ` (${axis.reason})` : ''}${axis.adapters.length ? ` via ${axis.adapters.join(', ')}` : ''}`)
   const directory = atelierDir(values.root ?? process.cwd())
   console.log('Previews and discovery written under ' + directory)
   const skipped = discovery.previews?.skipped ?? []

@@ -10,7 +10,7 @@ Atelier will ship as an **npm package**, built later. For the MVP we only record
 - The AI generators (`ai/tools/`) and the MCP server (`scripts/atelier-mcp/`).
 - The skills and agent templates (`.agents/skills/`, `.github/agents/`).
 
-What stays project-local (created by an init step): the `.atelier/frames/` frames, `.atelier/mocks/` module mocks, `.atelier/scenes/`, `.atelier/states/` manifests, `.atelier/variants.ts`, and `features/`. Generated graphs and execution receipts live in ignored `.atelier/generated/` and `.atelier/coverage/` directories. The example app in this repo (`components/`, `actions/`, `hooks/`) is the **showcase**, not part of the package.
+What stays project-local (created by an init step): the `.atelier/frames/` frames, `.atelier/mocks/` module mocks, `.atelier/scenes/`, `.atelier/variants.ts`, and `features/`. Generated graphs and execution receipts live in ignored `.atelier/generated/` and `.atelier/coverage/` directories. The example app in this repo (`components/`, `actions/`, `hooks/`) is the **showcase**, not part of the package.
 
 ## Axis 1 — Any AI provider
 
@@ -20,11 +20,11 @@ The generators route through the Vercel AI Gateway by default (one key, `provide
 npm run atelier:setup   # writes provider + model into .atelier/ai.config.json
 ```
 
-`.atelier/ai.config.json` declares `provider`, `model`, and `apiKeyEnv`. Per-call `--provider` / `--model` flags on `gen-frame` / `gen-scene` override it. No subscription is assumed.
+`.atelier/ai.config.json` declares `provider`, `model`, and `apiKeyEnv`. `--model` on `init` and `gen-scene` overrides the model. Without this file, nothing calls a model unless `init --ai` is passed. No subscription is assumed.
 
 ## Axis 2 — Any host assistant
 
-Different assistants store agent/skill files in different folders. Atelier exposes shared implementations through CLI commands and MCP (`list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_states`, `generate_frame`, `generate_scene`, `scan_project`, `trace_frame`, `capture_frame_coverage`). Initial catalog discovery uses `atelier:catalog`; ongoing changes use the same scanner from any host, with `atelier:watch` as an optional local trigger. The agent/skill files supply workflow instructions over these capabilities.
+Different assistants store agent/skill files in different folders. Atelier exposes shared implementations through CLI commands and MCP (`list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_frame`, `generate_scene`, `scan_project`, `trace_frame`, `capture_frame_coverage`). Initial catalog discovery uses `atelier:catalog`; ongoing changes use the same scanner from any host, with `atelier:watch` as an optional local trigger. The agent/skill files supply workflow instructions over these capabilities.
 
 What each host loads from this repo with zero setup:
 

@@ -19,7 +19,7 @@ You are the feature-builder agent for Atelier. When a developer adds or describe
 
 ## Setup (provider-agnostic)
 
-AI generation uses the project's configured provider (`npm run atelier:setup` → `.atelier/ai.config.json`). Never assume a specific provider, model, or host. Frame and scene generators can fall back to deterministic templates; report missing AI review instead of treating a fallback as an approved feature catalog.
+AI generation uses the project's configured provider (`npm run atelier:setup` → `.atelier/ai.config.json`). Never assume a specific provider, model, or host. The frame generator needs no model; the scene generator does and fails without one. Report missing AI review instead of treating local output as an approved feature catalog.
 
 ## Workflow
 
