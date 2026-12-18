@@ -4,6 +4,8 @@ import { readFeatures } from './catalog'
 import { analyzeBranches } from './branches'
 import { arrayValues, compare, defaultValue, fileId, frameId, hash, lineOf, namedValue, objectEntries, posix, property, readSources, sourceFingerprint, stateId, stringValue, symbolId } from './source'
 import type { EntryPoint, Finding, FrameInfo, GraphEdge, GraphNode, ProjectGraph } from './types'
+import { readHostTsconfig } from '../tsconfig'
+import { unresolvedImportProblem } from './unresolved'
 
 export const EXTRACTOR_VERSION = '1'
 const runtimeEdges = new Set(['contains', 'renders', 'calls', 'uses', 'references', 'represents', 'entry'])
@@ -47,11 +49,10 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
   const warn = (code: string, file: string, message: string, severity: Finding['severity'] = 'warning') => findings.push({ code, file, message, severity })
   for (const [file, digest] of Object.entries(files)) addNode({ id: fileId(file), kind: 'file', file, name: file, hash: digest })
 
-  const configFile = ts.findConfigFile(root, ts.sys.fileExists, 'tsconfig.json')
-  const config = configFile ? ts.readConfigFile(configFile, ts.sys.readFile) : { config: {} }
-  if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'))
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root)
-  const options: ts.CompilerOptions = { ...parsed.options, noEmit: true, allowJs: true, jsx: ts.JsxEmit.Preserve }
+  // Same tsconfig reading as the preview's resolver, so both agree on aliases.
+  const hostTsconfig = readHostTsconfig(root)
+  const options: ts.CompilerOptions = { ...hostTsconfig.options, noEmit: true, allowJs: true, jsx: ts.JsxEmit.Preserve }
+  const unresolved: { file: string; specifier: string; problem: string }[] = []
   const sourcePaths = Object.keys(sources).filter(file => /\.[cm]?[jt]sx?$/.test(file))
   const host = ts.createCompilerHost(options)
   const snapshot = new Map(Object.entries(sources).map(([file, source]) => [path.resolve(root, file), source]))
@@ -123,7 +124,10 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
         const resolved = ts.resolveModuleName(specifier, sf.fileName, options, host).resolvedModule
         const targetFile = resolved && posix(path.relative(root, resolved.resolvedFileName))
         if (targetFile && files[targetFile]) addEdge(fileId(file), fileId(targetFile), (ts.isExportDeclaration(node) && node.isTypeOnly) || (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) ? 'type' : 'imports', file, lineOf(node))
-        else if (specifier.startsWith('.') || specifier.startsWith('@/')) warn('unresolved-import', file, `Cannot statically resolve ${specifier}.`, 'info')
+        else if (!resolved) {
+          const problem = unresolvedImportProblem(root, sf.fileName, specifier, hostTsconfig.aliases)
+          if (problem) unresolved.push({ file, specifier, problem })
+        }
         return
       }
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -151,6 +155,10 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
     visit(sf, fileId(file))
     for (const diagnostic of program.getSyntacticDiagnostics(sf)) warn('syntax-error', file, ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'), 'error')
   }
+
+  // An import that cannot be resolved breaks every frame that reaches it.
+  const reachable = walkGraph({ edges: [...edges.values()] }, sourceFiles.map(relative).filter(file => file.endsWith('.frame.tsx') || file.endsWith('.scene.tsx')).map(fileId), { kinds: new Set(['imports']) })
+  for (const { file, problem } of unresolved) warn('unresolved-import', file, problem, reachable.has(fileId(file)) ? 'error' : 'info')
 
   const variants: ProjectGraph['variants'] = {}
   for (const variantFile of sourceFiles.filter(sf => /^(?:src\/)?\.?atelier\/variants\.ts$/.test(relative(sf)))) {

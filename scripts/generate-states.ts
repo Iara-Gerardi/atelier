@@ -73,10 +73,10 @@ function componentPathFrom(value: string): string {
 function usage(): string {
   return [
     'Usage:',
-    '  npm run gen-states -- --src <component.jsx|component.tsx> [--threshold 0.7] [--output <path>] [--model jev-latest] [--no-review] [--preview]',
+    '  npx atelier gen-states --src <component.jsx|component.tsx> [--threshold 0.7] [--output <path>] [--model jev-latest] [--no-review] [--preview]',
     '',
     'Example:',
-    '  npm run gen-states -- --src components/ExampleForm.tsx',
+    '  npx atelier gen-states --src components/ExampleForm.tsx',
   ].join('\n')
 }
 

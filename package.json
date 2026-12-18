@@ -2,9 +2,16 @@
   "name": "@iaragerardi/atelier",
   "version": "0.2.1",
   "description": "Dev-only React/Next.js component preview workbench with scenes, variants and a project graph for AI agents.",
+  "license": "MIT",
+  "author": "Iara Gerardi",
+  "type": "module",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Iara-Gerardi/atelier.git"
+  },
+  "homepage": "https://github.com/Iara-Gerardi/atelier#readme",
+  "bugs": {
+    "url": "https://github.com/Iara-Gerardi/atelier/issues"
   },
   "keywords": [
     "atelier",
@@ -22,88 +29,108 @@
     "atelier": "bin/atelier.mjs"
   },
   "exports": {
-    ".": {
-      "types": "./.atelier/config/index.ts",
-      "default": "./.atelier/config/define.mjs"
-    },
     "./config": {
-      "types": "./.atelier/config/index.ts",
-      "default": "./.atelier/config/define.mjs"
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
     },
-    "./types": "./.atelier/registry/types.ts",
-    "./graph": "./ai/tools/project-graph/run.ts"
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "default": "./dist/types.js"
+    },
+    "./scene": {
+      "types": "./dist/scene.d.ts",
+      "default": "./dist/scene.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "bin/",
-    "ai/tools/",
-    "scripts/",
-    ".atelier/*.ts",
-    ".atelier/*.tsx",
-    ".atelier/index.html",
-    ".atelier/workbench.css",
-    ".atelier/tsconfig.json",
-    ".atelier/config/",
-    ".atelier/registry/",
-    ".atelier/shims/",
-    ".github/agents/",
-    ".agents/skills/",
-    "dist/preview/config.mjs",
-    "vite.atelier.config.ts",
-    "atelier.config.ts",
-    "README.md",
-    "!ai/tools/**/*.test.ts",
-    "!.atelier/**/*.test.ts"
+    "dist/",
+    ".atelier/",
+    "!.atelier/config/",
+    "!.atelier/frames/",
+    "!.atelier/mocks/",
+    "!.atelier/scenes/",
+    "!.atelier/plans/",
+    "!.atelier/states/",
+    "!.atelier/generated/",
+    "!.atelier/coverage/",
+    "!.atelier/ai.config.json",
+    "!.atelier/tsconfig.json",
+    "!**/*.test.ts",
+    "!**/*.test.tsx",
+    "LICENSE",
+    "README.md"
   ],
   "scripts": {
-    "prepack": "node scripts/build-preview.mjs",
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "atelier": "node bin/atelier.mjs",
     "dev": "next dev",
-    "build": "next build",
+    "next:build": "next build",
     "start": "next start",
-    "preview": "vite --config vite.atelier.config.ts",
+    "preview": "node bin/atelier.mjs preview",
+    "mcp:atelier": "node bin/atelier.mjs mcp",
     "typecheck": "tsc --noEmit -p .atelier/tsconfig.json && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.vite.json",
-    "mcp:atelier": "tsx scripts/atelier-mcp/index.ts",
-    "atelier:setup": "tsx scripts/atelier-setup.ts",
-    "gen-frame": "tsx scripts/generate-frame.ts",
-    "gen-scene": "tsx scripts/generate-scene.ts",
-    "gen-states": "tsx scripts/generate-states.ts",
-    "atelier:scan": "node --import tsx scripts/atelier-scan.ts",
-    "atelier:watch": "node --import tsx scripts/atelier-scan.ts --watch",
-    "atelier:catalog": "node --import tsx scripts/atelier-catalog.ts",
-    "atelier:coverage": "node --import tsx scripts/atelier-coverage.ts",
-    "test": "vitest run ai/tools .atelier",
+    "test": "vitest run ai/tools .atelier scripts",
     "test:graph": "vitest run ai/tools/project-graph",
+    "test:pack": "node test/pack/pack-smoke.mjs .",
     "test:e2e": "node --import tsx --test --test-concurrency=1 --test-reporter=spec test/e2e/*.e2e.mts"
   },
   "dependencies": {
-    "@ai-sdk/devtools": "^1.0.40",
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "@next/env": "^15.5.18",
-    "@opentelemetry/api-logs": "^0.218.0",
-    "@opentelemetry/instrumentation": "^0.218.0",
-    "@opentelemetry/sdk-logs": "^0.218.0",
-    "@tailwindcss/postcss": "^4",
-    "@vercel/otel": "^2.1.2",
     "@vitejs/plugin-react": "^6.0.1",
-    "ai": "^7.0.137",
-    "next": "^15.5.18",
-    "playwright": "^1.59.1",
-    "react": "19.1.0",
-    "react-dom": "19.1.0",
     "react-error-boundary": "^6.1.1",
-    "tailwindcss": "^4",
-    "tsx": "^4.22.3",
     "typescript": "^5",
     "vite": "^8.0.10",
     "yaml": "^2.9.1",
     "zod": "^4.4.3"
   },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "ai": "^7.0.0",
+    "next": "^15.0.0 || ^16.0.0",
+    "playwright": "^1.50.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    },
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "playwright": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@ai-sdk/devtools": "^1.0.40",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@opentelemetry/api-logs": "^0.218.0",
+    "@opentelemetry/instrumentation": "^0.218.0",
+    "@opentelemetry/sdk-logs": "^0.218.0",
+    "@tailwindcss/postcss": "^4",
     "@testing-library/react": "^16.3.2",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vercel/otel": "^2.1.2",
     "@vitest/browser": "^4.1.5",
     "@vitest/browser-playwright": "^4.1.5",
+    "ai": "^7.0.137",
+    "next": "^15.5.18",
+    "playwright": "^1.59.1",
+    "postcss": "^8.5.35",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "rolldown": "^1.5.1",
+    "rolldown-plugin-dts": "^0.31.2",
+    "tailwindcss": "^4",
+    "tsx": "^4.22.3",
     "vitest": "^4.1.5"
   },
   "engines": {

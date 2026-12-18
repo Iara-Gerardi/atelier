@@ -1,6 +1,6 @@
 import { atelierDir } from '../layout'
 import path from 'node:path'
-import nextEnv from '@next/env'
+import { loadProjectEnvKeys } from '../env'
 import { z } from 'zod'
 import { extractStateCandidates } from '../state-manifest/extract'
 import { reviewStateCandidatesWithJev, DEFAULT_JEV_MODEL } from '../state-manifest/review'
@@ -11,7 +11,7 @@ import type { Finding, ProjectGraph } from './types'
 
 export async function reviewJevQuestions(root: string, state: unknown, questions: Record<string, { type: 'noul'; instructions: string }>, model = DEFAULT_JEV_MODEL): Promise<Record<string, number>> {
   if (!Object.keys(questions).length) return {}
-  nextEnv.loadEnvConfig(root)
+  loadProjectEnvKeys(root, ['TYPESAFE_API_KEY', 'JEV_API'])
   const apiKey = process.env.TYPESAFE_API_KEY ?? process.env.JEV_API
   if (!apiKey) throw new Error('Jev review requires TYPESAFE_API_KEY or JEV_API in the project environment.')
   const response = await fetch('https://api.typesafe.ai/v1/systemone', {

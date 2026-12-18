@@ -19,22 +19,32 @@ This repo contains Atelier plus a small example app (`app/`, `components/`, `act
 git clone https://github.com/Iara-Gerardi/atelier.git
 cd atelier
 npm install
-npm run preview        # opens http://localhost:5173/.atelier/index.html
+npm run preview        # http://localhost:5173/.atelier/index.html
 ```
 
 Things to try: pick a frame in the sidebar and switch states in the bar above the canvas; open the **AddStudent** scene, change **Auth** to `guest` (the gate redirects to a 404) and back to `professor`, then use the **Go to success** button; press the grid icon for the canvas: every frame laid out like a Figma component set, with all its states as columns and one row per value of the variant axes it uses.
 
 ## Install in your app
 
-Requirements: Node `^20.19` or `>=22.12`, React 19, Next.js 15 (App Router). The workbench runs in its own Vite server, independent of `next dev`.
+Requirements: Node `^20.19` or `>=22.12`, React 19, Next.js 15 or 16 (App Router). The workbench runs in its own Vite server, independent of `next dev`. Atelier works with npm and pnpm, with a flat layout or `src/`, and with whatever aliases your `tsconfig.json` `paths` declare (`@/*`, `~/*`, …).
 
-**1. Install**
+**1. Install, discover, preview**
 
 ```bash
 npm install -D @iaragerardi/atelier
-npx atelier init
-npx atelier preview
+npx atelier init        # writes atelier/ (or src/atelier/): graph, previews, discovery report
+npx atelier preview     # prints http://localhost:5173/.atelier/index.html
 ```
+
+`init` runs locally unless a model is configured (see [Discover an existing app](#discover-an-existing-app)). Every command finds the project root by walking up to the nearest `package.json`, so it works from any subfolder; pass `--root <dir>` to choose another project.
+
+React, React DOM and Next.js come from your app (peer dependencies). Features that need more are optional and tell you what to install when you use them:
+
+| Feature | Install |
+|---------|---------|
+| Model-assisted `init`, `gen-frame`, `gen-scene`, `catalog` | `npm install -D ai` (plus `@ai-sdk/<provider>` for a direct provider), then `npx atelier setup --provider <name>` |
+| `atelier mcp` | `npm install -D @modelcontextprotocol/sdk` |
+| `atelier coverage`, MCP `navigate_to_frame` | `npm install -D playwright && npx playwright install chromium` (or set `ATELIER_CHROMIUM_PATH` to an installed Chrome/Chromium) |
 
 **2. Optional: add scripts** to your `package.json`:
 
@@ -65,14 +75,16 @@ export default states
 
 **4. Run it:** `npm run atelier`. Frames are discovered automatically; there is nothing to register.
 
-**5. Ignore generated output** in `.gitignore`:
+**5. Ignore generated output** in `.gitignore` (use the `src/` lines in a `src/` project):
 
 ```
 /atelier/generated/
 /atelier/coverage/
+/src/atelier/generated/
+/src/atelier/coverage/
 ```
 
-**6. Optional: type-check frames.** TypeScript skips dot-folders, so `atelier/` is not checked by your root `tsconfig.json`. Add `atelier/tsconfig.json`; the preview fills in `paths` for every mock each time it starts, so types resolve exactly like the preview:
+**6. Type-checking.** Frames under `atelier/` are part of your app's sources, so your root `tsconfig.json` checks them like any other file. Atelier's public entries (`@iaragerardi/atelier/config`, `/types`, `/scene`) are compiled `.d.ts` files: they compile under strict flags such as `exactOptionalPropertyTypes` and never pull Atelier's own sources into your type-check. If your frames import mirrored mocks, add `atelier/tsconfig.json`; the preview fills in `paths` for every mock each time it starts, so types resolve exactly like the preview:
 
 ```json
 {
@@ -195,72 +207,91 @@ In the frame: `render: () => { setGetProducts('empty'); return <ProductList key=
 
 ## Configuration
 
-`atelier.config.ts` is optional; every field has a default. Unknown keys or wrong types stop the preview with a clear error.
+`atelier.config.ts` (or `.mts`, `.js`, `.mjs`) is optional; every field has a default. It runs as ESM whatever your package's `"type"`, unknown keys or wrong types stop the preview with a clear error, and the preview restarts by itself when you edit it.
 
 ```ts
 import { defineAtelierConfig } from '@iaragerardi/atelier/config'
 
 export default defineAtelierConfig({
-  alias: { '@': 'src' },
+  port: 6006,
 })
 ```
 
+`<atelier>` below is `atelier/`, or `src/atelier/` when the app lives under `src/`.
+
 | Option | Default | Purpose |
 |--------|---------|---------|
-| `alias` | `{ '@': '.' }` | Import aliases; mirror your `tsconfig` `paths`. |
-| `framesDir` | `atelier/frames` | Where frames live. |
-| `mocksDir` | `atelier/mocks` | Where mocks live. |
-| `globalCss` | `app/globals.css` | Your global stylesheet, loaded into every frame. `false` to skip. |
-| `port` | `5173` | Preview port. |
+| `alias` | your `tsconfig.json` `paths` | Extra or overriding import aliases (`{ '~': 'src' }`). Without tsconfig `paths`, `@` points at the source folder. `baseUrl` imports also resolve. |
+| `framesDir` | `<atelier>/frames` | Where frames live. |
+| `mocksDir` | `<atelier>/mocks` | Where mocks live. |
+| `globalCss` | `app/globals.css` (`src/app/globals.css`) | Your global stylesheet, loaded into every frame. `false` to skip. |
+| `port` | `5173` | Preview port (`npx atelier preview --port` overrides it). |
 | `nextShims` | `true` | Shims for `next/navigation`, `next/link`, `next/image`, `next/headers`. |
-| `envPrefixes` | `['NEXT_PUBLIC_']` | Env vars exposed to the preview as `process.env.*`. |
+| `envPrefixes` | `['NEXT_PUBLIC_']` | Env vars inlined into the preview as `process.env.*`. Like in Next.js, they become visible to anyone who can load the preview. |
 | `scanOnChange` | `true` | Rerun the scan on every change while the preview runs (`ATELIER_SCAN=0` also disables it). |
+
+Styles: your own PostCSS config (for example Tailwind's `postcss.config.mjs`) applies to your stylesheets in the preview. The workbench chrome ships precompiled and needs nothing from your setup.
 
 ## CLI
 
+Run `npx atelier <command> --help` for every option. All commands accept `--root <dir>`. Exit codes: `0` success, `1` the command failed (for `scan --ci`/`--check`: error findings), `2` invalid command line; `preview` and `mcp` exit with `128 + signal` when stopped (130 for Ctrl+C, 143 for SIGTERM) and never leave a server running.
+
 | Command | What it does |
 |---------|--------------|
-| `atelier init` | Build the project graph and discover flows, global variants and frame states. |
-| `atelier preview` | Start the workbench. |
-| `atelier scan` | Build the project graph and report problems. `--ci`: read-only, fails only on errors. `--check`: also fails on drift from your last local scan. `--watch`: rescan on change. |
-| `atelier coverage` | Render frames in a headless browser and record which render branches ran (needs the preview running with `ATELIER_COVERAGE=1`). See [docs/project-graph.md](docs/project-graph.md). |
-| `atelier gen-frame` · `gen-scene` | Generate a frame or scene with an LLM; falls back to a template without an API key. |
-| `atelier gen-states` | List a component's candidate states from its source code. See [docs/state-manifests.md](docs/state-manifests.md). |
-| `atelier catalog` | Propose initial feature contracts for an app with none. |
-| `atelier setup` | Choose the AI provider and model for the generators (writes `atelier/ai.config.json`). |
-| `atelier mcp` | Start the MCP server for coding agents. |
+| `atelier init` | Build the project graph and discover flows, global variants and frame states; write previews. `--static`: never call a model. `--model <id>`, `--decisions jev\|gemini\|off`, `--refresh`, `--json`. |
+| `atelier preview` | Start the workbench on localhost. `--port <n>`, `--strictPort`, `--open` / `--no-open` (default: open only in an interactive terminal outside CI), `--host <address>` to expose it (prints a warning). |
+| `atelier scan` | Build the project graph and report problems, including imports that would break a frame. `--ci`: read-only, fails only on errors. `--check`: also fails on drift from your last local scan. `--watch`: rescan on change. `--json`. `--review`: Jev review of affected states (sends component source). |
+| `atelier coverage` | Render frames in headless Chromium and record which render branches ran; starts its own instrumented preview unless `--url` is given. `--frame`, `--state`, `--plan <file>`, `--settle-ms`. See [docs/project-graph.md](docs/project-graph.md). |
+| `atelier gen-frame` · `gen-scene` | Generate a frame or scene with a model; falls back to a template without an API key. `--preview` prints instead of writing. |
+| `atelier gen-states` | List a component's candidate states from its source code. `--no-review` skips the Jev review. See [docs/state-manifests.md](docs/state-manifests.md). |
+| `atelier catalog` | Propose (`--preview`) or write (`--write`) initial feature contracts for an app with none. |
+| `atelier setup` | Choose the AI provider and model (writes `atelier/ai.config.json`). `--provider` is required. |
+| `atelier mcp` | Start the MCP server for coding agents (stdio). |
 
 ## AI agents and MCP
 
-- **Instructions:** `AGENTS.md` (read by Copilot, Cursor, Codex and Claude Code; `CLAUDE.md` imports it).
-- **Skills:** `.agents/skills/` (with `.claude/skills` symlinked to it). `atelier` covers frames, mocks, scenes and variants; `feature-analyst` maintains feature contracts.
-- **Custom agents:** `frame-creator`, `scene-creator` and `feature-builder` in `.github/agents/` (Copilot format).
-- **MCP server:** preconfigured in `.vscode/mcp.json`, `.cursor/mcp.json` and `.mcp.json`. Tools: `list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_frame`, `generate_scene`, `generate_states`, `scan_project`, `trace_frame`, `capture_frame_coverage`. Listing frames and scanning work without the preview running.
-- **AI provider:** `atelier setup` picks one (Vercel AI Gateway by default; OpenAI, Anthropic and Google also supported). Generators work without a key using templates.
+**MCP server.** `npx atelier mcp` speaks MCP over stdio. Tools: `list_frames`, `get_frame_info`, `navigate_to_frame`, `generate_frame`, `generate_scene`, `generate_states`, `scan_project`, `trace_frame`, `capture_frame_coverage`. Listing frames and scanning work without the preview; with `npx atelier preview` running, `navigate_to_frame` opens the frame state in headless Chromium and returns a screenshot, page errors and the rendered text. The server finds the preview through `--url`, then `ATELIER_URL`, then the URL a running `atelier preview` records in `atelier/generated/preview.json`, then the configured port. Needs `@modelcontextprotocol/sdk` (and `playwright` for `navigate_to_frame`).
 
-These files ship in this repo; when you install Atelier in another project you currently copy the ones you want. Host-by-host details: [docs/portability.md](docs/portability.md).
+Claude Code (`.mcp.json`) and Cursor (`.cursor/mcp.json`):
+
+```json
+{ "mcpServers": { "atelier": { "type": "stdio", "command": "npx", "args": ["atelier", "mcp"] } } }
+```
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{ "servers": { "atelier": { "type": "stdio", "command": "npx", "args": ["atelier", "mcp"] } } }
+```
+
+**AI provider.** `npx atelier setup --provider <gateway|openai|anthropic|google>` picks one (Vercel AI Gateway, or a direct provider). Atelier reads only the key variables it needs from `.env*`, never your whole environment. Generators work without a key using templates.
+
+**In this repo** (not shipped in the package): `AGENTS.md` (read by Copilot, Cursor, Codex and Claude Code; `CLAUDE.md` imports it), skills in `.agents/skills/` (`.claude/skills` links to it) and custom agents in `.github/agents/`. Copy the ones you want into your project. Host-by-host details: [docs/portability.md](docs/portability.md).
 
 ## Known limitations
 
 - **Async Server Components cannot render in a frame.** The preview runs in the browser. Frame the presentational component and pass it the data the server component would fetch; the error card says this when it happens.
 - **Custom interactions** can require project-specific mocks. Automatic scenes support matching internal navigation.
-- **Tailwind CSS v4 is assumed** for your global stylesheet: the preview runs `@tailwindcss/postcss` on CSS. Other setups are untested.
+- **Your PostCSS config drives your styles.** The preview uses the project's own PostCSS config (Tailwind v4 via `@tailwindcss/postcss` is tested); other CSS pipelines are untested.
 - **Some AI features use an external service.** `gen-states` review, `catalog` and `scan --review` call TypeSafe's Jev model and need `TYPESAFE_API_KEY`; everything else works without it.
-- **Windows:** clone with `git config core.symlinks true` so `.claude/skills` resolves.
+- **Windows:** the installed CLI uses Windows-safe paths and runs in CI (`init`, `scan`); the browser preview is tested on Linux. To develop Atelier itself, clone with `git config core.symlinks true` so `.claude/skills` resolves.
 
 ## Developing Atelier
 
 | Path | Contents |
 |------|----------|
-| `.atelier/` | Workbench UI, registry, config, Next shims, plus the example app's frames, mocks and scene |
+| `.atelier/` | Workbench UI (shipped as source, compiled by the host's Vite), registry, config, Next shims, plus the example app's frames, mocks and scene |
 | `ai/tools/` | Scanner, coverage, generators |
-| `scripts/` · `bin/` | CLI entry points and the MCP server |
+| `scripts/` · `bin/` | CLI (`scripts/cli/`), commands and the MCP server; `scripts/build.mjs` builds `dist/` |
+| `test/` | CLI fixtures (`test/fixtures/projects/`) and the pack smoke test (`test/pack/`) |
 | `app/` · `components/` · `actions/` · `hooks/` | Example app used as the showcase |
 
 ```bash
-npm run typecheck              # workbench, tools and Vite config
-npm test                       # unit tests
-npm run atelier:scan -- --ci   # the check CI runs
+npm run typecheck                 # workbench, tools and Vite config
+npm test                          # unit tests, including the real CLI as a child process
+node bin/atelier.mjs scan --ci    # the check CI runs
+npm run build                     # dist/: compiled CLI, Vite config, .d.ts, workbench CSS
+npm run test:pack                 # pack, install into fresh Next apps, smoke-test (PW_CHROMIUM=<chrome> to pick a browser)
 ```
 
-CI runs all three on every pull request (`.github/workflows/atelier.yml`). Deeper notes on design and internals live in [`docs/`](docs/README.md).
+In a checkout, `node bin/atelier.mjs <command>` runs the TypeScript sources (through `tsx`); the published package runs the compiled `dist/`. `ATELIER_CLI=dist` forces the compiled build. CI runs typecheck, tests and the scan on every pull request, plus the pack smoke on Node 20/22 × Next 15/16 and a CLI-only run on Windows (`.github/workflows/atelier.yml`). Deeper notes on design and internals live in [`docs/`](docs/README.md).
