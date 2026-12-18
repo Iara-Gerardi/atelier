@@ -94,7 +94,6 @@ export const COMMANDS: CommandSpec[] = [
       { name: 'frame', type: 'string', value: '<name>', description: 'Only this frame.' },
       { name: 'state', type: 'string', value: '<key>', description: 'Only this state (with --frame).' },
       { name: 'plan', type: 'string', value: '<file>', description: 'JSON file with explicit coverage plans.', path: true },
-      { name: 'settle-ms', type: 'string', value: '<ms>', description: 'Wait this long after render before capturing.' },
       { name: 'url', type: 'string', value: '<url>', description: 'Use an already running instrumented preview instead of starting one.' },
       root,
     ],

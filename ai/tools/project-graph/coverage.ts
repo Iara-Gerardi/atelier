@@ -16,7 +16,6 @@ export const coverageStepSchema = z.discriminatedUnion('action', [
 export const coveragePlanSchema = z.object({
   frame: z.string().min(1), state: z.string().min(1),
   variants: z.record(z.string(), z.string()).default({}),
-  settleMs: z.number().int().min(0).max(10000).default(150),
   steps: z.array(coverageStepSchema).default([]),
 })
 export type CoveragePlan = z.infer<typeof coveragePlanSchema>
@@ -110,7 +109,7 @@ export function defaultCoveragePlans(graph: ProjectGraph, frameName?: string, st
       combos = combos.flatMap(combo => values.map(value => ({ ...combo, [axis]: value }))).slice(0, maxCombinations)
     }
     if (total > combos.length) omissions.push(`${frame.name}: executed ${combos.length}/${total} variant assignments per state`)
-    for (const state of stateName ? [stateName] : frame.states) for (const variants of combos) plans.push({ frame: frame.name, state, variants, settleMs: 150, steps: [] })
+    for (const state of stateName ? [stateName] : frame.states) for (const variants of combos) plans.push({ frame: frame.name, state, variants, steps: [] })
   }
   return { plans, omissions }
 }

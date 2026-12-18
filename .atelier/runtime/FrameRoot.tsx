@@ -11,7 +11,7 @@
 import { Suspense, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { ErrorBoundary, type FallbackProps } from 'react-error-boundary'
 import type { ComponentState, ProviderProps, VariantKey, VariantValues } from '../registry/types'
-import { SceneActionContext, type SceneActionContextValue } from '../SceneActionContext'
+import { SceneOutcomeContext, type SceneOutcomes } from '../scene-context'
 import { redirectTarget } from './errors'
 import { serializeError } from './protocol'
 
@@ -68,12 +68,12 @@ export interface FrameRootProps {
   state: ComponentState<VariantKey>
   variants: Record<string, string>
   Providers?: ComponentType<ProviderProps>
-  scene?: SceneActionContextValue
+  scene?: SceneOutcomes
 }
 
 export function FrameRoot({ frame, stateKey, state, variants, Providers, scene }: FrameRootProps) {
   let content: ReactNode = <StateContent state={state} variants={variants} />
-  if (scene) content = <SceneActionContext.Provider value={scene}>{content}</SceneActionContext.Provider>
+  if (scene) content = <SceneOutcomeContext.Provider value={scene}>{content}</SceneOutcomeContext.Provider>
   if (Providers) {
     content = <Providers frame={frame} state={stateKey} variants={variants as VariantValues}>{content}</Providers>
   }

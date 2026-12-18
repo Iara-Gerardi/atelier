@@ -70,7 +70,7 @@ describe('preview Vite config', () => {
 
   it('aliases the public scene entry to the workbench module instance (C15 reservation)', async () => {
     const resolved = await server.pluginContainer.resolveId('@iaragerardi/atelier/scene', path.join(root, 'src/atelier/frames/A.frame.tsx'))
-    expect(resolved?.id).toBe(path.join(WORKBENCH, 'SceneActionContext.tsx'))
+    expect(resolved?.id).toBe(path.join(WORKBENCH, 'scene.ts'))
   })
 
   it('redirects / to the workbench page and stays on localhost (C14, C22)', async () => {

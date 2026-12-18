@@ -26,7 +26,7 @@
         "./.atelier/registry/types.ts"
       ],
       "@iaragerardi/atelier/scene": [
-        "./.atelier/SceneActionContext.tsx"
+        "./.atelier/scene.ts"
       ],
       "@/actions/product": [
         "./atelier/mocks/actions/product.ts"

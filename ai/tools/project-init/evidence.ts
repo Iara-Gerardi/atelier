@@ -1,5 +1,5 @@
 import ts from 'typescript'
-import { extractStateCandidates } from '../state-manifest/extract'
+import { extractStateCandidates } from '../state-candidates/extract'
 import { walkGraph } from '../project-graph/scan'
 import { GraphIndex } from '../project-graph/graph-index'
 import { fileId, hash, lineOf, readText } from '../project-graph/source'

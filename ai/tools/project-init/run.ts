@@ -38,7 +38,7 @@ let generatorHash: string | undefined
 export function generatorVersion(): { version: string; sourceHash: string } {
   if (!generatorHash) {
     const here = path.dirname(fileURLToPath(import.meta.url))
-    const dirs = [here, path.join(here, '../project-graph'), path.join(here, '../state-manifest')].filter(existsSync)
+    const dirs = [here, path.join(here, '../project-graph'), path.join(here, '../state-candidates')].filter(existsSync)
     const parts: string[] = []
     for (const dir of dirs) {
       for (const file of readdirSync(dir).sort()) {

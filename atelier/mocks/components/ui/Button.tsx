@@ -5,7 +5,7 @@ import {
   type ButtonHTMLAttributes,
   type MouseEvent,
 } from "react";
-import { useSceneAction } from "@iaragerardi/atelier/scene";
+import { useSceneOutcome } from "@iaragerardi/atelier/scene";
 import type { Outcome } from "@iaragerardi/atelier/types";
 
 type Variant = "primary" | "secondary" | "ghost";
@@ -93,7 +93,7 @@ function Caret() {
  * - Inside scenes, on secondary/ghost buttons: still the real Button.
  */
 export function Button(props: ButtonProps) {
-  const action = useSceneAction();
+  const action = useSceneOutcome();
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 

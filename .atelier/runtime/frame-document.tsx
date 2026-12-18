@@ -4,7 +4,7 @@
  */
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { SceneActionContextValue } from '../SceneActionContext'
+import type { SceneOutcomes } from '../scene-context'
 import { postToHost } from './bridge'
 import { redirectTarget } from './errors'
 import { FrameRoot, ModuleError } from './FrameRoot'
@@ -129,7 +129,7 @@ export async function renderFrameDocument(boot: BootedDocument): Promise<void> {
     visible: Boolean(document.body && collectDomSignals(document).visible),
   }))
   collector.scenario = run
-  const scene: SceneActionContextValue | undefined = request.scene && {
+  const scene: SceneOutcomes | undefined = request.scene && {
     outcomes: request.scene.outcomes,
     dispatch: (outcomeId) => postToHost({ type: 'dispatch', outcomeId }),
     dispatchByHref: (href) => frameNavigate(href, 'router') === 'reported',

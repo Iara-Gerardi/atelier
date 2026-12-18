@@ -97,7 +97,7 @@ describe('directed project graph', () => {
     const graph = scanProject(root)
     const fid = frameId('atelier/frames/Form.frame.tsx')
     const digest = dependencyFingerprint(graph,fid)
-    const receipt: CoverageReceipt = {schemaVersion:2,id:'test',frame:'Form',frameId:fid,state:'idle',variants:{auth:'guest'},fingerprint:digest,servedFingerprint:graph.fingerprint,loadedSources:{},capturedAt:'2026-11-05T00:00:00Z',plan:{frame:'Form',state:'idle',variants:{auth:'guest'},settleMs:0,steps:[]},status:'executed',assertions:0,errors:[],hits:{},checkpoints:[]}
+    const receipt: CoverageReceipt = {schemaVersion:2,id:'test',frame:'Form',frameId:fid,state:'idle',variants:{auth:'guest'},fingerprint:digest,servedFingerprint:graph.fingerprint,loadedSources:{},capturedAt:'2026-11-05T00:00:00Z',plan:{frame:'Form',state:'idle',variants:{auth:'guest'},steps:[]},status:'executed',assertions:0,errors:[],hits:{},checkpoints:[]}
     await writeJson(path.join(root,'atelier/coverage/test.json'),receipt)
     expect((await coverageFindings(root,graph)).map(f=>f.code)).toContain('unasserted-renders')
     put('components/Other.tsx','export function Other(){return <p>Changed unrelated component</p>}')

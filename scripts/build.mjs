@@ -33,7 +33,7 @@ const at = file => path.join(root, file)
 export const PUBLIC_ENTRIES = {
   config: '.atelier/config/define.ts',
   types: '.atelier/registry/types.ts',
-  scene: '.atelier/SceneActionContext.tsx',
+  scene: '.atelier/scene.ts',
 }
 
 /** Folders of the repo's example app inside .atelier/ that are not part of the workbench. */

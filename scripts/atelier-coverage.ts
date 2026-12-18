@@ -9,11 +9,10 @@ import { runProjectScan } from '../ai/tools/project-graph/run'
 import { atelierViteConfig } from './cli/vite-config'
 
 async function main() {
-  const { values } = parseArgs({ options: { root: { type: 'string' }, url: { type: 'string' }, frame: { type: 'string' }, state: { type: 'string' }, plan: { type: 'string' }, 'settle-ms': { type: 'string' } } })
+  const { values } = parseArgs({ options: { root: { type: 'string' }, url: { type: 'string' }, frame: { type: 'string' }, state: { type: 'string' }, plan: { type: 'string' } } })
   const root = path.resolve(values.root ?? process.env.ATELIER_ROOT ?? process.cwd())
   const graph = scanProject(root)
   const selection = values.plan ? { plans: z.array(coveragePlanSchema).parse(JSON.parse(await readFile(values.plan, 'utf8'))), omissions: [] } : defaultCoveragePlans(graph, values.frame, values.state)
-  if (values['settle-ms']) for (const plan of selection.plans) plan.settleMs = coveragePlanSchema.shape.settleMs.parse(Number(values['settle-ms']))
   for (const omission of selection.omissions) console.warn(omission)
   let server: Awaited<ReturnType<(typeof import('vite'))['createServer']>> | undefined
   let url = values.url

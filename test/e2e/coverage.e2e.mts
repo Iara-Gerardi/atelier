@@ -53,7 +53,7 @@ describe('coverage capture (A19)', () => {
   it('fails on boundary-caught errors and async components, sees portals, never reaches a backend', async () => {
     const graph = scanProject(root)
     const url = new URL(wb.url).origin
-    const run = (state: string, steps: object[] = []) => captureFrame(wb.browser, url, graph, { frame: 'Cov', state, variants: {}, settleMs: 0, steps } as never)
+    const run = (state: string, steps: object[] = []) => captureFrame(wb.browser, url, graph, { frame: 'Cov', state, variants: {}, steps } as never)
 
     const ok = await run('ok', [{ action: 'assert-text', selector: 'p', text: 'Fine' }])
     assert.equal(ok.status, 'asserted', ok.errors.join('\n'))

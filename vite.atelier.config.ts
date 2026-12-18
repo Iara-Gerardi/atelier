@@ -24,7 +24,7 @@ const PREVIEW_FILE = path.join(WORKBENCH_DIR, 'index.html')
 const STYLES_ALIAS = 'atelier:styles'
 const VARIANTS_ID = 'atelier:variants'
 /** Public scene runtime (`@iaragerardi/atelier/scene`), always the workbench's own module instance. */
-const SCENE_ENTRY = path.join(WORKBENCH_DIR, 'SceneActionContext.tsx')
+const SCENE_ENTRY = path.join(WORKBENCH_DIR, 'scene.ts')
 
 /** Project root: set by the CLI (`--root` or the nearest package.json), else the working directory. */
 function projectRoot(): string {

@@ -97,7 +97,6 @@ export async function captureFrame(browser: Browser, url: string, graph: Project
     if (!document) throw new Error('The frame document did not load.')
     const body = page.frameLocator('iframe[data-atelier-frame-host]').locator('body')
     await settledDiagnosis(document, 20000)
-    if (plan.settleMs) await page.waitForTimeout(plan.settleMs)
     receipt.checkpoints.push({ step: 'initial', hits: await hits(document) })
     for (let index = 0; index < plan.steps.length; index++) {
       const step = plan.steps[index]
