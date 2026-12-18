@@ -3,10 +3,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { atelierDir, readPath } from '../layout'
-import { hash, posix, generatedPreview, isGeneratedPreview } from '../project-graph/source'
+import { posix, generatedPreview, isGeneratedPreview } from '../project-graph/source'
 import type { FileAnalysis } from './analysis'
 import { planAdapters, type AdapterResult } from './adapters'
-import { emitFrame, typecheckGenerated } from './emit'
+import { emitFrame, PREVIEW_OF, typecheckGenerated } from './emit'
 import { ProjectIndex } from './runtime-deps'
 import { classifyComponent, type CandidateInput, type FramePlan, type NonVisual, type ProposalInput, type Scenario, type SkipRecord, type Unrealized } from './scenarios'
 import { MediaResolver } from './values'
@@ -193,8 +193,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
       }
       const route = result.scenes.screens.find(screen => screen.file === definition.file)
       if (route && component.exported === 'default') classified.plan.route = { pattern: routePattern(definition.file) ?? route.route }
-      const id = hash(definition.file + '#' + component.exported).slice(0, 12)
-      planned.push({ plan: classified.plan, name: '', base: baseName(component, definition.file, route?.route), target: 'frames/auto/' + id + '.frame.tsx', definition })
+      planned.push({ plan: classified.plan, name: '', base: baseName(component, definition.file, route?.route), target: '', definition })
     }
     return planned
   }
@@ -208,7 +207,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
     const taken = new Set(definitions.filter(item => !only?.files.has(item.file)).map(item => item.name).filter((name): name is string => Boolean(name)))
     const sorted = [...items].sort((a, b) => a.plan.file + '#' + a.plan.exported < b.plan.file + '#' + b.plan.exported ? -1 : 1)
     for (const item of sorted) {
-      const kept = only ? undefined : previousName(path.join(dir, item.target))
+      const kept = only ? undefined : previousFrames.get(item.plan.file + '#' + item.plan.exported)?.name
       item.name = kept && !taken.has(kept) ? kept : ''
       if (item.name) taken.add(item.name)
     }
@@ -222,7 +221,19 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
       taken.add(name)
     }
     if (only) for (const item of items) item.target = only.target(item.name)
+    // Readable file names: frames/auto/<name>.frame.tsx (`ui/Button` nests), unique even on case-insensitive disks.
+    else {
+      const used = new Set<string>()
+      for (const item of sorted) {
+        const stem = item.name.split('/').map(fileSegment).join('/')
+        let target = 'frames/auto/' + stem + '.frame.tsx'
+        for (let n = 2; used.has(target.toLowerCase()); n++) target = 'frames/auto/' + stem + '-' + n + '.frame.tsx'
+        used.add(target.toLowerCase())
+        item.target = target
+      }
+    }
   }
+  const previousFrames = await generatedFrames(dir)
   const frames = pending.flatMap(plan)
   assignNames(frames)
 
@@ -326,9 +337,8 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
       }
       // The component now has a frame of its own; its generated auto frame would duplicate the name.
       for (const item of frames) {
-        const auto = path.join(dir, 'frames/auto/' + hash(item.plan.file + '#' + item.plan.exported).slice(0, 12) + '.frame.tsx')
-        const text = await readOptional(auto)
-        if (text !== undefined && isGeneratedPreview(text)) await unlink(auto)
+        const auto = previousFrames.get(item.plan.file + '#' + item.plan.exported)
+        if (auto) await unlink(path.join(dir, auto.file))
       }
       for (const [name, source] of media.placeholders) {
         await mkdir(path.join(dir, 'placeholders'), { recursive: true })
@@ -415,12 +425,24 @@ const axisReasons: Record<string, string> = {
 }
 
 /** Name in an existing generated frame (`export const meta = {"name":…`), kept across runs. */
-function previousName(file: string): string | undefined {
-  const text = readOptionalSync(file)
-  if (!text || !isGeneratedPreview(text)) return undefined
-  const match = /^export const meta = (\{.*\})$/m.exec(text)
-  try { return match ? (JSON.parse(match[1]) as { name?: string }).name : undefined } catch { return undefined }
+/** Generated (unedited) frames under `frames/auto/`, by the component they preview (`file#export`). */
+async function generatedFrames(dir: string): Promise<Map<string, { name: string; file: string }>> {
+  const found = new Map<string, { name: string; file: string }>()
+  for (const relative of (await listFiles(path.join(dir, 'frames/auto'))).sort()) {
+    const file = 'frames/auto/' + relative
+    const text = await readOptional(path.join(dir, file))
+    if (!text || !isGeneratedPreview(text)) continue
+    const source = text.split('\n')[1]
+    const meta = /^export const meta = (\{.*\})$/m.exec(text)
+    let name: string | undefined
+    try { name = meta ? (JSON.parse(meta[1]) as { name?: string }).name : undefined } catch { name = undefined }
+    if (source?.startsWith(PREVIEW_OF) && name) found.set(source.slice(PREVIEW_OF.length), { name, file })
+  }
+  return found
 }
+
+/** A frame name segment as a portable file name segment. */
+const fileSegment = (segment: string) => segment.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '_') || '_'
 
 const pascal = (text: string) => text.split(/[^A-Za-z0-9]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join('')
 

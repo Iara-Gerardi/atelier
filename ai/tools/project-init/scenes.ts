@@ -1,4 +1,3 @@
-import { hash } from '../project-graph/source'
 import type { Screen, Transition } from './evidence'
 import type { SkipRecord } from './scenarios'
 
@@ -35,6 +34,7 @@ export function planScenes(flows: Flow[], options: {
   const records: Record<string, SceneRecord> = {}
   const skipped: SkipRecord[] = []
   const names = new Set(options.existing)
+  const fileNames = new Set<string>()
   for (const flow of flows) {
     const steps = flow.steps.map(screen => options.frameFor(screen))
     // Keep transitions whose two steps have different frames; flows split at the others.
@@ -84,13 +84,26 @@ export function planScenes(flows: Flow[], options: {
         }
         nodes['step' + position] = { ...step, outcomes }
       })
-      const file = 'scenes/auto/' + hash(name).slice(0, 12) + '.scene.tsx'
+      let stem = sceneFileStem(name)
+      for (let n = 2; fileNames.has(stem); n++) stem = sceneFileStem(name) + '-' + n
+      fileNames.add(stem)
+      const file = 'scenes/auto/' + stem + '.scene.tsx'
       files.set(file, 'export const meta = ' + JSON.stringify({ name, category: 'Auto' }) + '\nexport default '
         + JSON.stringify({ initial: 'step0', nodes }, null, 2) + '\n')
       records[file] = record
     }
   }
   return { files, records, skipped }
+}
+
+/**
+ * A readable file name for a scene: `/ → /login → /canvas` becomes
+ * `home-login-canvas`, a model-named flow `Sign up` becomes `sign-up`.
+ */
+export function sceneFileStem(name: string): string {
+  const parts = name.split('→').map(part => part.trim()).map(part => part === '/' ? 'home' : part)
+  const stem = parts.join('-').toLowerCase().replace(/\[+\.*|\]+/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return stem || 'scene'
 }
 
 function transitionSkip(flow: Flow, index: number, reason: SkipRecord['reason'], detail: string): SkipRecord {

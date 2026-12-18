@@ -23,6 +23,9 @@ const relativeImport = (fromFile: string, root: string, target: string) => {
   return relative.startsWith('.') ? relative : './' + relative
 }
 
+/** First body line of a generated frame: the component it previews (`file#export`). */
+export const PREVIEW_OF = '// Preview of '
+
 export function emitFrame(plan: FramePlan, options: { name: string; frameFile: string; root: string; adapters: Map<string, AdapterResult> }): EmittedFrame {
   const { frameFile, root } = options
   const used = new Set(['Preview', 'Props', 'ComponentProps', 'meta', 'scenarios', 'React'])
@@ -76,6 +79,8 @@ export function emitFrame(plan: FramePlan, options: { name: string; frameFile: s
   })
 
   const component = plan.exported === 'default' ? 'Preview' : `{ ${plan.exported} as Preview }`
+  // Identifies the component across runs, so a rerun keeps this file and its name.
+  lines.push(`${PREVIEW_OF}${plan.file}#${plan.exported}`)
   lines.push(`import ${component} from ${JSON.stringify(relativeImport(frameFile, root, plan.file))}`)
   for (const item of [...imports.values()].sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : a.local < b.local ? -1 : 1)) {
     lines.push(item.name === 'default' ? `import ${item.local} from ${JSON.stringify(item.from)}` : `import { ${item.name === item.local ? item.name : item.name + ' as ' + item.local} } from ${JSON.stringify(item.from)}`)

@@ -4,6 +4,7 @@ import { analyzeFile, type FileAnalysis } from './analysis'
 import { atelierDir } from '../layout'
 import path from 'node:path'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { ensureApiKeyPresent, hasAiConsent, resolveAiConfig } from '../provider'
 import { readJson, runProjectScan, writeJson } from '../project-graph/run'
@@ -140,6 +141,20 @@ export function collectDiscovery(root: string, graph: ProjectGraph, analyses: Ma
   return { axes, evidence }
 }
 
+/**
+ * Keeps scan output out of git (and out of tools that honour .gitignore, such
+ * as Tailwind's source detection) without touching files outside the Atelier
+ * folder: a nested `<atelier>/.gitignore`. An existing one is left alone.
+ * Returns whether it was written.
+ */
+export async function ensureGitignore(root: string): Promise<boolean> {
+  const file = path.join(atelierDir(root), '.gitignore')
+  if (existsSync(file)) return false
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, '# Written by atelier init: rebuilt by every scan, preview and coverage run.\ngenerated/\ncoverage/\n')
+  return true
+}
+
 export async function runAtelierInit(options: InitOptions = {}): Promise<InitResult> {
   const root = path.resolve(options.rootDir ?? process.cwd())
   const output = path.join(atelierDir(root), 'generated/init.json')
@@ -151,6 +166,7 @@ export async function runAtelierInit(options: InitOptions = {}): Promise<InitRes
     }
     const started = performance.now()
     result.previews = await writePreviews(root, result, analyses)
+    if (await ensureGitignore(root)) options.progress?.(`Wrote ${path.relative(root, path.join(atelierDir(root), '.gitignore')).split(path.sep).join('/')}: generated/ and coverage/ are rebuilt on every scan and stay out of git.`)
     options.progress?.(`Previews written (${result.previews.files.length} files, ${result.previews.skipped.length} skipped) in ${((performance.now() - started) / 1000).toFixed(1)} s.`)
     // init.json is rewritten next, so the final scan does not compare against the previous one.
     const final = await runProjectScan({ rootDir: root, skipInitDrift: true })

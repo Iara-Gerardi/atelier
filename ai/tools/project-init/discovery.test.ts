@@ -7,6 +7,7 @@ import { runAtelierInit, type InitResult } from './run'
 import { runProjectScan } from '../project-graph/run'
 import { matchRoute, normalizeLink } from './evidence'
 import { staticFlows } from './flows'
+import { sceneFileStem } from './scenes'
 import { runGenerateFrame } from '../frame-generator'
 
 const repo = path.resolve(__dirname, '../../..')
@@ -143,6 +144,16 @@ describe('B21: rerun semantics', () => {
     const second = await runAtelierInit({ rootDir: root, staticOnly: true })
     expect(second.previews!.frames[badge].name).toBe('Badge')
     expect(Object.values(second.previews!.frames).map(record => record.name)).toContain('a/Badge')
+    // C19: files are named after their frames, so the spec and diffs are readable, and they do not move.
+    expect(badge).toBe('frames/auto/Badge.frame.tsx')
+    expect(Object.keys(second.previews!.frames)).toEqual(expect.arrayContaining(['frames/auto/Badge.frame.tsx', 'frames/auto/a/Badge.frame.tsx', 'frames/auto/VerifyEmailPage.frame.tsx']))
+    expect(Object.keys(second.previews!.frames).every(file => /^frames\/auto\/[\w/-]+\.frame\.tsx$/.test(file))).toBe(true)
+    expect(readFileSync(path.join(root, 'atelier', badge), 'utf8').split('\n')[1]).toBe('// Preview of components/Badge.tsx#Badge')
+    expect(Object.keys(second.previews!.scenes)).toContain('scenes/auto/home-login-canvas.scene.tsx')
+    // Scan output stays out of git without touching the project's own .gitignore.
+    expect(readFileSync(path.join(root, 'atelier/.gitignore'), 'utf8')).toMatch(/^generated\/$[\s\S]*^coverage\/$/m)
+    const files = await readdir(path.join(root, 'atelier/frames/auto'), { recursive: true })
+    expect(files.filter(file => /[0-9a-f]{12}\.frame\.tsx$/.test(file))).toEqual([])
   }, 120_000)
 
   test('a conflicting user-owned file at a generated path aborts before anything changes', async () => {
@@ -180,6 +191,13 @@ describe('B21: rerun semantics', () => {
     await runAtelierInit({ rootDir: root, staticOnly: true, progress: message => messages.push(message) })
     expect(messages.some(message => message.startsWith('Reusing discovery'))).toBe(true)
   }, 120_000)
+})
+
+test('scene file names are readable (C19)', () => {
+  expect(sceneFileStem('/ → /login → /canvas')).toBe('home-login-canvas')
+  expect(sceneFileStem('/canvas/[id] → /docs/[...slug]')).toBe('canvas-id-docs-slug')
+  expect(sceneFileStem('Sign up & verify')).toBe('sign-up-verify')
+  expect(sceneFileStem('→')).toBe('scene')
 })
 
 describe('route matching and flows', () => {
