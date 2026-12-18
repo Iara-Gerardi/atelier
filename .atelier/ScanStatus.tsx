@@ -13,6 +13,7 @@ interface Status {
   state: 'idle' | 'running' | 'ok' | 'failed'
   findings: Finding[]
   counts?: SeverityCounts
+  init?: { stale: boolean; changedFiles: string[] }
   error?: string
 }
 
@@ -72,7 +73,8 @@ export default function ScanStatus() {
 
   if (!status || status.enabled === false) return null
   const counts = countsOf(status)
-  const label = scanLabel(status.state, counts)
+  const stale = Boolean(status.init?.stale)
+  const label = scanLabel(status.state, counts, { stale })
   const problems = status.findings.filter((f) => f.severity !== 'info')
   const notes = status.findings.filter((f) => f.severity === 'info')
   const tone = counts.errors || status.state === 'failed'
@@ -81,12 +83,17 @@ export default function ScanStatus() {
 
   return (
     <div className="atelier-ui fixed bottom-3 left-3 z-50 max-w-[calc(15rem-1.5rem)] text-xs">
-      {open && status.findings.length > 0 && (
+      {open && (status.findings.length > 0 || stale) && (
         <div
           aria-label="Scan findings"
           role="region"
           className="absolute bottom-full left-0 mb-2 max-h-80 w-96 overflow-y-auto rounded-md border border-gray-200 bg-white p-2 text-gray-800 shadow-lg"
         >
+          {stale && (
+            <p className="mb-1 border-b border-gray-100 pb-1.5 text-amber-700">
+              Generated previews are stale: {status.init!.changedFiles.length} source file(s) changed since <code>atelier init</code>. Run <code>npx atelier init</code> to refresh them.
+            </p>
+          )}
           {problems.length > 0 && <ul>{problems.map((f) => <FindingItem key={`${f.code}${f.file}${f.message}`} finding={f} />)}</ul>}
           {notes.length > 0 && (
             <details open={problems.length === 0}>

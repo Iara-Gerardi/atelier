@@ -11,7 +11,13 @@ export interface SeverityCounts {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
-export function scanLabel(state: 'idle' | 'running' | 'ok' | 'failed', counts: SeverityCounts): string {
+export function scanLabel(state: 'idle' | 'running' | 'ok' | 'failed', counts: SeverityCounts, options: { stale?: boolean } = {}): string {
+  const label = baseLabel(state, counts)
+  // Generated previews older than the source they were generated from (`atelier init` to refresh).
+  return options.stale && state === 'ok' ? `${label} · previews stale` : label
+}
+
+function baseLabel(state: 'idle' | 'running' | 'ok' | 'failed', counts: SeverityCounts): string {
   if (state === 'running') return 'Scanning…'
   if (state === 'failed') return 'Scan failed'
   if (state === 'idle') return 'Scan pending'

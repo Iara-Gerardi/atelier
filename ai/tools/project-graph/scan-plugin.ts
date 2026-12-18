@@ -13,6 +13,8 @@ export interface ScanStatus {
    */
   findings: Finding[]
   counts: { errors: number; warnings: number; info: number }
+  /** Generated previews are older than the sources `atelier init` read. */
+  init?: { stale: boolean; changedFiles: string[] }
   recheck?: ScanReport['recheck']
   error?: string
 }
@@ -61,7 +63,7 @@ export function scanOnChangePlugin(root: string, enabled: boolean): Plugin {
       lastKeys = keys
       for (const finding of added) server.config.logger.warn(`[atelier] ${finding.severity} ${finding.code} ${finding.file}: ${finding.message}`)
       if (resolved) server.config.logger.info(`[atelier] ${resolved} finding(s) resolved`)
-      publish(server, { state: 'ok', finishedAt: new Date().toISOString(), findings, counts, recheck: report.recheck })
+      publish(server, { state: 'ok', finishedAt: new Date().toISOString(), findings, counts, recheck: report.recheck, ...(report.init ? { init: { stale: report.init.stale, changedFiles: report.init.changedFiles.slice(0, 20) } } : {}) })
     } catch (error) {
       const message = String(error)
       // A file changed mid-scan: the next debounced run picks it up.
