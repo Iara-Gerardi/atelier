@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { scanLabel, type SeverityCounts } from './scanLabel'
 
 interface Finding {
   code: string
@@ -11,13 +12,33 @@ interface Status {
   enabled?: boolean
   state: 'idle' | 'running' | 'ok' | 'failed'
   findings: Finding[]
+  counts?: SeverityCounts
   error?: string
+}
+
+function countsOf(status: Status): SeverityCounts {
+  if (status.counts) return status.counts
+  const count = (severity: Finding['severity']) => status.findings.filter((f) => f.severity === severity).length
+  return { errors: count('error'), warnings: count('warning'), info: count('info') }
+}
+
+function FindingItem({ finding }: { finding: Finding }) {
+  const tone = finding.severity === 'error' ? 'text-red-600' : finding.severity === 'warning' ? 'text-amber-600' : 'text-gray-500'
+  return (
+    <li className="border-b border-gray-100 py-1.5 last:border-0">
+      <div className="font-mono text-[10px] text-gray-500">
+        <span className={tone}>{finding.code}</span> · {finding.file}
+      </div>
+      <div>{finding.message}</div>
+    </li>
+  )
 }
 
 /**
  * Live result of the project scan the dev server runs on every relevant file
  * change (see `ai/tools/project-graph/scan-plugin.ts`). Shows errors and
- * warnings: broken scene references, mock contract mismatches, invalid variants.
+ * warnings (broken scene references, mock contract mismatches, invalid
+ * variants) and, collapsed, the info notes (A20).
  */
 export default function ScanStatus() {
   const [status, setStatus] = useState<Status | null>(null)
@@ -50,34 +71,32 @@ export default function ScanStatus() {
   }, [])
 
   if (!status || status.enabled === false) return null
-  const errors = status.findings.filter((f) => f.severity === 'error').length
-  const warnings = status.findings.length - errors
-  const label =
-    status.state === 'running' ? 'Scanning…'
-      : status.state === 'failed' ? 'Scan failed'
-        : status.state === 'idle' ? 'Scan pending'
-          : errors + warnings === 0 ? 'Scan clean'
-            : `${errors} errors · ${warnings} warnings`
-  const tone = errors || status.state === 'failed'
+  const counts = countsOf(status)
+  const label = scanLabel(status.state, counts)
+  const problems = status.findings.filter((f) => f.severity !== 'info')
+  const notes = status.findings.filter((f) => f.severity === 'info')
+  const tone = counts.errors || status.state === 'failed'
     ? 'bg-red-600 text-white'
-    : warnings ? 'bg-amber-400 text-gray-900' : 'bg-gray-700 text-gray-100'
+    : counts.warnings ? 'bg-amber-400 text-gray-900' : 'bg-gray-700 text-gray-100'
 
   return (
     <div className="atelier-ui fixed bottom-3 left-3 z-50 max-w-[calc(15rem-1.5rem)] text-xs">
       {open && status.findings.length > 0 && (
-        <ul
+        <div
           aria-label="Scan findings"
+          role="region"
           className="absolute bottom-full left-0 mb-2 max-h-80 w-96 overflow-y-auto rounded-md border border-gray-200 bg-white p-2 text-gray-800 shadow-lg"
         >
-          {status.findings.map((f) => (
-            <li key={`${f.code}${f.file}${f.message}`} className="border-b border-gray-100 py-1.5 last:border-0">
-              <div className="font-mono text-[10px] text-gray-500">
-                <span className={f.severity === 'error' ? 'text-red-600' : 'text-amber-600'}>{f.code}</span> · {f.file}
-              </div>
-              <div>{f.message}</div>
-            </li>
-          ))}
-        </ul>
+          {problems.length > 0 && <ul>{problems.map((f) => <FindingItem key={`${f.code}${f.file}${f.message}`} finding={f} />)}</ul>}
+          {notes.length > 0 && (
+            <details open={problems.length === 0}>
+              <summary className="cursor-pointer py-1 font-medium text-gray-600">
+                {counts.info} note{counts.info === 1 ? '' : 's'}{counts.info > notes.length ? ` (first ${notes.length} shown; all in atelier/generated/report.json)` : ''}
+              </summary>
+              <ul>{notes.map((f) => <FindingItem key={`${f.code}${f.file}${f.message}`} finding={f} />)}</ul>
+            </details>
+          )}
+        </div>
       )}
       <button
         type="button"
