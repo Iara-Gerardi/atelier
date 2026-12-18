@@ -8,9 +8,11 @@
 //                                                   workbench's own module inside the preview)
 //   dist/workbench/**.css                            workbench styles compiled with Tailwind, so the
 //                                                   host needs no Tailwind and no PostCSS setup.
+//   dist/placeholders/*                              bundled placeholder media that `atelier init` copies
+//                                                   into atelier/placeholders/ for synthetic media props.
 // The workbench UI itself (.atelier/*.tsx) ships as source: the host's Vite compiles it.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { builtinModules } from 'node:module'
@@ -118,5 +120,7 @@ for (const file of cssFiles) {
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(target, result.css)
 }
+
+await cp(at('ai/tools/project-init/placeholders'), path.join(dist, 'placeholders'), { recursive: true })
 
 process.stderr.write(`Built dist/ in ${Date.now() - started} ms (${cssFiles.length} stylesheet(s)).\n`)

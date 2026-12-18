@@ -6,9 +6,14 @@ generative language model.
 ## How it works
 
 1. The TypeScript compiler parses a `.jsx` or `.tsx` component.
-2. A deterministic AST pass extracts candidates from string-union props,
-   `useState` unions, `PropTypes.oneOf`, equality branches, switch cases, and
-   boolean JSX guards.
+2. A deterministic AST pass extracts candidates per component from its props
+   type and body: string-union props, `useState` unions, `PropTypes.oneOf`,
+   equality branches, switch cases, and boolean JSX guards. Each candidate
+   names its `component`, its `subject` (`prop`, `state`, `context`,
+   `derived` or `data`) and the access `path` as written. Comparisons on
+   event fields (`e.key === 'Escape'`) are ignored. Fields of data items
+   (`block.type === 'image'`) are `data` subjects: fixture variations, not
+   states.
 3. One TypeSafe AI System One request sends the source and all candidates to
    `jev-latest`.
 4. Jev answers one boolean question per candidate. The YAML records each

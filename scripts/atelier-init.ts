@@ -30,7 +30,11 @@ async function main() {
   console.log(`Found ${discovery.scenes.definitions.length} flows, ${Object.keys(discovery.variants.declared).length} declared and ${discovery.variants.definitions.length} proposed global variants, and ${discovery.states.definitions.length} frames or frame candidates.`)
   const directory = atelierDir(values.root ?? process.cwd())
   console.log('Previews and discovery written under ' + directory)
-  if (discovery.previews?.skipped.length) console.warn('Skipped:', discovery.previews.skipped.join(', '))
+  const skipped = discovery.previews?.skipped ?? []
+  const reasons = new Map<string, string[]>()
+  for (const item of skipped) reasons.set(item.reason, [...(reasons.get(item.reason) ?? []), item.id])
+  for (const [reason, ids] of [...reasons].sort()) console.warn(`Skipped (${reason}, ${ids.length}): ${ids.join(', ')}`)
+  if (discovery.previews?.nonVisual.length) console.log(`Providers and controllers kept out of the visual catalog: ${discovery.previews.nonVisual.map(item => item.file + '#' + item.export).join(', ')}`)
 }
 
 main().catch(error => {

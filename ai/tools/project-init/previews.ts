@@ -1,156 +1,244 @@
-import { sampleValue } from './fixtures'
-import ts from 'typescript'
 import path from 'node:path'
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
+import { copyFile, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { atelierDir, readPath } from '../layout'
 import { hash, posix, generatedPreview, isGeneratedPreview } from '../project-graph/source'
+import type { FileAnalysis } from './analysis'
+import { planAdapters, type AdapterResult } from './adapters'
+import { emitFrame, typecheckGenerated } from './emit'
+import { ProjectIndex } from './runtime-deps'
+import { classifyComponent, type CandidateInput, type FramePlan, type NonVisual, type ProposalInput, type Scenario, type SkipRecord, type Unrealized } from './scenarios'
+import { MediaResolver } from './values'
 import type { InitResult } from './run'
 
-type Prop = { name: string; value: string; options: string[] }
-type Component = { name: string; imported: string; props: Prop[] }
-
-export function componentsOf(sf: ts.SourceFile, checker: ts.TypeChecker): Component[] {
-  const module = checker.getSymbolAtLocation(sf)
-  if (!module || /^\s*['"]use server['"]/.test(sf.text)) return []
-  const components: Component[] = []
-  for (const symbol of checker.getExportsOfModule(module)) {
-    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
-    const declaration = target.valueDeclaration
-    if (!declaration || declaration.getSourceFile() !== sf) continue
-    const imported = symbol.name
-    const name = imported === 'default' ? target.name : imported
-    if (imported !== 'default' && name !== 'default' && !/^[A-Z][\w$]*$/.test(name)) continue
-    const signature = checker.getTypeOfSymbolAtLocation(target, declaration).getCallSignatures()[0]
-    if (!signature) continue
-    const returns = checker.typeToString(signature.getReturnType())
-    if (returns.startsWith('Promise<')) continue
-    if (imported !== 'default' && !/Element|ReactNode|any/.test(returns)) continue
-    const parameter = signature.parameters[0]
-    const props: Prop[] = []
-    if (parameter) {
-      const type = checker.getTypeOfSymbolAtLocation(parameter, declaration)
-      // A discriminated union exposes only shared properties on the union
-      // itself. Include the required fields of each branch for its controls.
-      const shared = new Set(type.getProperties().map(p => p.name))
-      const properties = new Map(type.getProperties().map(p => [p.name, p]))
-      if (type.isUnion()) {
-        for (const branch of type.types) {
-          for (const prop of branch.getProperties()) {
-            if (!properties.has(prop.name) && !(prop.flags & ts.SymbolFlags.Optional)) properties.set(prop.name, prop)
-          }
-        }
-      }
-      for (const prop of properties.values()) {
-        if (!/^[a-zA-Z_][\w-]*$/.test(prop.name) || ['key', 'ref', '__proto__', 'dangerouslySetInnerHTML'].includes(prop.name)) continue
-        const rawType = checker.getTypeOfSymbolAtLocation(prop, declaration)
-        const propType = checker.getNonNullableType(rawType)
-        const options = propType.isUnion() ? propType.types.filter(t => t.isStringLiteral()).map(t => t.value) : []
-        const optional = Boolean(prop.flags & ts.SymbolFlags.Optional)
-        const inherited = prop.declarations?.every(item => item.getSourceFile().fileName.includes('/node_modules/'))
-        const label = prop.name === 'children' && /(?:Button|Badge|Link|Card|Tab|Label|Btn)$/.test(name)
-        if (optional && inherited && !label && !['disabled', 'checked', 'required', 'readOnly'].includes(prop.name)) continue
-        if (optional && !label && !options.length && !(propType.flags & ts.TypeFlags.BooleanLike)) continue
-        const value = options.length ? JSON.stringify(options[0]) : label ? JSON.stringify(name.replace(/([a-z])([A-Z])/g, '$1 $2'))
-          : sampleValue(checker, rawType, prop.name)
-        props.push({ name: prop.name, options: shared.has(prop.name) ? options : [], value })
-      }
-    }
-    components.push({ name, imported, props })
-  }
-  return components.sort((a, b) => Number(b.imported === 'default') - Number(a.imported === 'default'))
+export interface FrameRecord {
+  name: string
+  source: string
+  requires: string[]
+  network: string[]
+  contexts: FramePlan['contexts']
+  scenarios: Scenario[]
+  unrealized: Unrealized[]
 }
 
-function frameSource(component: Component, file: string, name: string, source: string, result: InitResult, autoVariants: boolean) {
-  const frame = result.states.definitions.find(item => item.file === file)!
-  const base = new Map(component.props.map(prop => [prop.name, prop.value]))
-  const axes: string[] = []
-  const cases = new Map<string, Map<string, string>>()
-  const declared = Object.entries(result.variants.declared).map(([key, axis]) => ({ key, values: axis.values }))
-  for (const prop of component.props) {
-    const axis = [...declared, ...result.variants.definitions].find(item => item.key === prop.name
-      && item.values.every(value => prop.options.includes(value)))
-    if (axis && (Object.hasOwn(result.variants.declared, axis.key) || autoVariants)) {
-      axes.push(axis.key)
-      base.set(prop.name, 'variants[' + JSON.stringify(axis.key) + ']')
-      continue
-    }
-    const values = prop.value === 'false' ? [true] : prop.options
-    for (const value of values) {
-      const candidate = frame.candidates.find(item => item.axis === prop.name && item.value === value)
-      const proposal = frame.proposed.find(item => candidate?.evidence.some(ref =>
-        item.evidence.some(hit => hit.file === ref.file && hit.line === ref.line && hit.label === prop.name + '=' + value)))
-      let key = proposal?.key ?? candidate?.id ?? (value === true ? prop.name : value)
-      if (!key || cases.has(key) || key === '__proto__' || (key === 'default' && value === true)) key = prop.name + '-' + value
-      cases.set(key, new Map([[prop.name, JSON.stringify(value)]]))
-    }
-  }
-  if (!component.props.some(prop => prop.options.length && !axes.includes(prop.name))) cases.set('default', new Map())
-  const states = [...cases].sort(([a], [b]) => Number(b === 'default') - Number(a === 'default'))
-  const importName = component.imported === 'default' ? 'Preview' : '{ ' + component.imported + ' as Preview }'
-  const lines = [
-    '// Atelier typed fixtures v1',
-    'import ' + importName + ' from ' + JSON.stringify(source),
-    'export const meta = ' + JSON.stringify({ name, category: 'Auto', variants: axes }),
-    'export default {',
-  ]
-  for (const [key, overrides] of states) {
-    const props = [...new Map([...base, ...overrides])].map(([key, value]) => JSON.stringify(key) + ': ' + value)
-    const args = axes.length ? '{ variants }: { variants: Record<string, string> }' : ''
-    const description = frame.proposed.find(item => item.key === key)?.description ?? name + ' · ' + key
-    const attributes = props.length ? ' {...({' + props.join(', ') + '} as unknown as React.ComponentProps<typeof Preview>)}' : ''
-    lines.push('  ' + JSON.stringify(key) + ': { description: ' + JSON.stringify(description)
-      + ', render: (' + args + ') => <Preview' + attributes + ' /> },')
-  }
-  return { text: [...lines, '}', ''].join('\n'), state: states[0][0] }
+export interface PreviewReport {
+  files: string[]
+  skipped: SkipRecord[]
+  nonVisual: NonVisual[]
+  /** Generated frame file (relative to the atelier directory) → what it renders and why. */
+  frames: Record<string, FrameRecord>
+  findings: { code: string; file: string; detail: string }[]
 }
+
+type Definition = InitResult['states']['definitions'][number] & { unrealized?: Unrealized[] }
 
 async function readOptional(file: string) {
   try { return await readFile(file, 'utf8') }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
 }
 
-export async function writePreviews(root: string, result: InitResult, components: Map<string, Component[]>) {
+function readOptionalSync(file: string) {
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+}
+
+async function listFiles(dir: string, relative = ''): Promise<string[]> {
+  const entries = await readdir(path.join(dir, relative), { withFileTypes: true }).catch(() => [])
+  const files: string[] = []
+  for (const entry of entries) {
+    const file = relative ? relative + '/' + entry.name : entry.name
+    if (entry.isDirectory()) files.push(...await listFiles(dir, file))
+    else if (entry.isFile()) files.push(file)
+  }
+  return files
+}
+
+/**
+ * Plan, type-check and write generated previews: frames from the Scenario IR,
+ * context adapters, placeholder media and scenes. Edited files are never
+ * overwritten, and nothing is changed when any target is owned by the user.
+ */
+export async function writePreviews(root: string, result: InitResult, analyses: Map<string, FileAnalysis>): Promise<PreviewReport> {
   const dir = atelierDir(root)
+  const atelier = posix(path.relative(root, dir))
+  const report: PreviewReport = { files: [], skipped: [], nonVisual: [], frames: {}, findings: [] }
   const files = new Map<string, string>()
   const screens = new Map<string, { frame: string; state: string }>()
-  const skipped: string[] = []
-  const names = new Set(result.states.definitions.map(item => item.name))
+  const names = new Set(result.states.definitions.map(item => item.name).filter((name): name is string => Boolean(name)))
+
   const variantPath = readPath(root, 'variants.ts')
   const previous = await readOptional(variantPath)
-  if (previous === undefined || isGeneratedPreview(previous)) {
+  const ownsVariants = previous === undefined || isGeneratedPreview(previous)
+  if (ownsVariants) {
     const axes = Object.fromEntries(result.variants.definitions.map(axis => [axis.key, {
       label: axis.label, description: axis.description, default: axis.default,
       values: axis.values.map(value => ({ value, label: value, description: value })),
     }]))
     files.set('variants.ts', 'export const variantAxes = ' + JSON.stringify(axes, null, 2) + ' as const\n')
   }
-  for (const item of result.states.definitions) {
-    if (item.name) continue
-    const candidates = components.get(item.file) ?? []
-    if (!candidates.length) skipped.push(item.file)
-    for (const component of candidates) {
-      const route = result.scenes.screens.find(screen => screen.file === item.file)
-      const routeName = route?.route.split('/').filter(Boolean).join('-').replace(/[^\w-]/g, '')
-      const proposed = route && component.imported === 'default' ? (routeName ? routeName[0].toUpperCase() + routeName.slice(1) : 'Home') + 'Page'
-        : component.name === 'default' ? path.basename(item.file).split('.')[0] : component.name
-      const id = hash(item.file + '#' + component.imported).slice(0, 12)
-      const name = names.has(proposed) ? proposed + '-' + id : proposed
-      names.add(name)
-      const source = posix(path.relative(path.join(dir, 'frames/auto'), path.join(root, item.file))).replace(/\.[jt]sx?$/, '')
-      const frame = frameSource(component, item.file, name, source, result, files.has('variants.ts'))
-      files.set('frames/auto/' + id + '.frame.tsx', frame.text)
-      if (!screens.has(item.file)) screens.set(item.file, { frame: name, state: frame.state })
+  const axes = [
+    ...Object.entries(result.variants.declared).map(([key, axis]) => ({ key, values: axis.values })),
+    ...(ownsVariants ? result.variants.definitions : []),
+  ]
+
+  // Mock mirrors in the project stop the render-tree walk; Atelier's own generated mirrors do not.
+  const mocked = new Set<string>()
+  for (const file of await listFiles(path.join(dir, 'mocks'))) {
+    const text = await readOptional(path.join(dir, 'mocks', file))
+    if (text === undefined || isGeneratedPreview(text)) continue
+    const target = (atelier.startsWith('src/') ? 'src/' : '') + file
+    for (const candidate of [target, ...['.ts', '.tsx', '.js', '.jsx'].map(ext => target.replace(/\.[cm]?[jt]sx?$/, ext))]) {
+      if (analyses.has(candidate)) mocked.add(candidate)
     }
   }
+  const index = new ProjectIndex(analyses, mocked)
+  const routes = result.scenes.screens.map(screen => screen.route)
+  const media = new MediaResolver(root, dir, routes)
+
+  // Contexts that visual candidates need, so adapters are planned once.
+  const definitions = result.states.definitions as Definition[]
+  const pending = definitions.filter(item => !item.name)
+  const needed = new Set<string>()
+  for (const item of pending) {
+    for (const component of analyses.get(item.file)?.components ?? []) {
+      if (component.kind !== 'visual' || component.async) continue
+      const deps = index.runtime(component)
+      if (!deps.serverOnly) for (const use of deps.contexts) needed.add(use.id)
+    }
+  }
+  const adapterPlan = planAdapters(index, needed, {
+    root, atelier, existing: file => readOptionalSync(path.join(dir, file)), isGenerated: isGeneratedPreview,
+  })
+  const adapters: Map<string, AdapterResult> = adapterPlan.adapters
+
+  type Planned = { plan: FramePlan; name: string; target: string; definition: Definition }
+  const plan = (definition: Definition) => {
+    const planned: Planned[] = []
+    const analysis = analyses.get(definition.file)
+    const components = analysis?.components ?? []
+    if (!components.length) {
+      report.skipped.push({
+        kind: 'frame', id: definition.file, file: definition.file,
+        reason: analysis?.useServer ? 'use-server' : 'no-exported-component',
+        detail: analysis?.useServer ? "The module is marked 'use server'." : 'No exported synchronous component (PascalCase function returning JSX) was found.',
+      })
+      return planned
+    }
+    const candidates = (definition.candidates as CandidateInput[])
+    const proposed = (definition.proposed as ProposalInput[])
+    for (const component of components) {
+      const classified = classifyComponent(component, { index, media, adapters, axes, candidates, proposed })
+      if (classified.kind === 'skip') { report.skipped.push(classified.record); continue }
+      if (classified.kind === 'non-visual') {
+        report.nonVisual.push(classified.entry)
+        report.skipped.push({ kind: 'frame', id: definition.file + '#' + component.exported, file: definition.file, reason: 'non-visual', detail: `${component.name} is a ${classified.entry.kind}: ${classified.entry.reason}.` })
+        continue
+      }
+      const route = result.scenes.screens.find(screen => screen.file === definition.file)
+      const routeName = route?.route.split('/').filter(Boolean).join('-').replace(/[^\w-]/g, '')
+      const proposedName = route && component.exported === 'default' ? (routeName ? routeName[0].toUpperCase() + routeName.slice(1) : 'Home') + 'Page'
+        : component.name === 'default' ? path.basename(definition.file).split('.')[0] : component.name
+      const id = hash(definition.file + '#' + component.exported).slice(0, 12)
+      const name = names.has(proposedName) ? proposedName + '-' + id : proposedName
+      names.add(name)
+      planned.push({ plan: classified.plan, name, target: 'frames/auto/' + id + '.frame.tsx', definition })
+    }
+    return planned
+  }
+  const frames = pending.flatMap(plan)
+
+  // Emit, type-check in memory, drop failing states (and failing mirrors), and re-check.
+  const emit = (item: Planned) => emitFrame(item.plan, { name: item.name, frameFile: path.join(dir, item.target), root, adapters })
+  let mirrors = new Map(adapterPlan.files)
+  for (let pass = 0; pass < 3; pass++) {
+    const generated = new Map<string, string>()
+    const emitted = new Map<string, ReturnType<typeof emit>>()
+    for (const item of frames) {
+      const frame = emit(item)
+      emitted.set(item.target, frame)
+      generated.set(path.join(dir, item.target), frame.text)
+    }
+    for (const [file, text] of mirrors) generated.set(path.join(dir, file), text)
+    const checked = typecheckGenerated(root, new Map([...generated].map(([file, text]) => [file, generatedPreview(text)])))
+    if (checked.unavailable) {
+      report.findings.push({ code: 'typecheck-unavailable', file: '', detail: 'Generated previews were not type-checked: ' + checked.unavailable })
+      break
+    }
+    let changed = false
+    for (const [file, ids] of adapterPlan.mirrors) {
+      const errors = checked.diagnostics.get(path.join(dir, file))
+      if (!errors?.length || !mirrors.has(file)) continue
+      mirrors.delete(file)
+      for (const id of ids) adapters.set(id, { unmet: 'the generated adapter does not type-check: ' + errors[0].message })
+      changed = true
+    }
+    if (changed) {
+      // Re-plan the frames that relied on a dropped adapter.
+      names.clear()
+      for (const item of definitions) if (item.name) names.add(item.name)
+      report.skipped.length = 0
+      report.nonVisual.length = 0
+      frames.splice(0, frames.length, ...pending.flatMap(plan))
+      continue
+    }
+    for (const item of frames) {
+      const errors = checked.diagnostics.get(path.join(dir, item.target)) ?? []
+      if (!errors.length) continue
+      const states = emitted.get(item.target)!.states
+      const failing = new Map<string, string>()
+      for (const error of errors) {
+        const key = [...states].find(([, ranges]) => ranges.some(([start, end]) => error.line >= start && error.line <= end))?.[0]
+        if (key) { if (!failing.has(key)) failing.set(key, error.message) }
+        else failing.set('*', error.message)
+      }
+      if (failing.has('*') || failing.size >= item.plan.scenarios.length) {
+        report.skipped.push({ kind: 'frame', id: item.plan.file + '#' + item.plan.exported, file: item.plan.file, reason: 'type-error', detail: [...failing.values()][0] })
+        item.plan.scenarios = []
+      } else {
+        for (const [key, message] of failing) {
+          report.skipped.push({ kind: 'state', id: item.name + '/' + key, file: item.plan.file, reason: 'type-error', detail: message })
+        }
+        item.plan.scenarios = item.plan.scenarios.filter(planned => !failing.has(planned.scenario.key))
+      }
+      changed = true
+    }
+    const empty = frames.filter(item => !item.plan.scenarios.length)
+    for (const item of empty) frames.splice(frames.indexOf(item), 1)
+    if (!changed) break
+  }
+
+  for (const item of frames) {
+    const frame = emit(item)
+    files.set(item.target, frame.text)
+    if (!screens.has(item.plan.file)) screens.set(item.plan.file, { frame: item.name, state: item.plan.scenarios[0].scenario.key })
+    report.frames[item.target] = {
+      name: item.name, source: item.plan.file + '#' + item.plan.exported, requires: item.plan.requires, network: item.plan.network,
+      contexts: item.plan.contexts, scenarios: item.plan.scenarios.map(planned => planned.scenario), unrealized: item.plan.unrealized,
+    }
+    for (const finding of item.plan.findings) report.findings.push({ ...finding, file: item.plan.file })
+  }
+  // Unrealized candidates and proposals stay visible next to the definitions they came from.
+  for (const definition of pending) {
+    const unrealized = frames.filter(item => item.definition === definition).flatMap(item => item.plan.unrealized)
+    if (unrealized.length) definition.unrealized = unrealized
+    else delete definition.unrealized
+  }
+  for (const [file] of mirrors) files.set(file, mirrors.get(file)!)
+
+  // Scenes (unchanged discovery; structured skip reasons).
   const sceneNames = new Set(result.scenes.existingScenes.map(scene => scene.name))
   for (const flow of result.scenes.definitions) {
     const steps = flow.steps.map(screen => {
       const existing = screen.frames.find(frame => frame.states.length)
       return existing ? { frame: existing.name, state: existing.states[0] } : screens.get(screen.file)
     })
-    if (sceneNames.has(flow.name) || steps.some((step, i) => !step || step.frame === steps[i - 1]?.frame)) {
-      skipped.push(flow.name)
+    const missing = steps.findIndex(step => !step)
+    const repeated = steps.findIndex((step, i) => i > 0 && step?.frame === steps[i - 1]?.frame)
+    if (sceneNames.has(flow.name) || missing >= 0 || repeated >= 0) {
+      report.skipped.push(sceneNames.has(flow.name)
+        ? { kind: 'scene', id: flow.name, reason: 'scene-exists', detail: 'A scene with this name already exists.' }
+        : missing >= 0 ? { kind: 'scene', id: flow.name, file: flow.steps[missing].file, reason: 'missing-step-frame', detail: `${flow.steps[missing].route} has no frame.` }
+          : { kind: 'scene', id: flow.name, reason: 'same-frame-consecutive', detail: `${flow.steps[repeated].route} renders the same frame as the previous step.` })
       continue
     }
     sceneNames.add(flow.name)
@@ -164,22 +252,45 @@ export async function writePreviews(root: string, result: InitResult, components
       'export const meta = ' + JSON.stringify({ name: flow.name, category: 'Auto' }) + '\nexport default '
       + JSON.stringify({ initial: 'step0', nodes }, null, 2) + '\n')
   }
-  for (const subdir of ['frames/auto', 'scenes/auto']) {
-    const folder = path.join(dir, subdir)
-    await mkdir(folder, { recursive: true })
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
-      const file = path.join(folder, entry.name)
-      if (entry.isFile() && !files.has(subdir + '/' + entry.name) && isGeneratedPreview(await readOptional(file) ?? '')) await unlink(file)
-    }
-  }
+
+  // Plan every write first; a user-owned target aborts before anything changes.
+  const writes: [string, string][] = []
   for (const [file, body] of files) {
     const target = path.join(dir, file)
     const current = await readOptional(target)
-    if (current !== undefined && !isGeneratedPreview(current)) throw new Error('Existing preview at ' + target)
-    if (current === generatedPreview(body)) continue
+    if (current !== undefined && !isGeneratedPreview(current)) throw new Error('Existing preview at ' + target + '. Move or delete it, then run atelier init again.')
+    if (current !== generatedPreview(body)) writes.push([target, generatedPreview(body)])
+  }
+  const stale: string[] = []
+  for (const subdir of ['frames/auto', 'scenes/auto', 'mocks']) {
+    for (const file of await listFiles(path.join(dir, subdir))) {
+      const relative = subdir + '/' + file
+      if (files.has(relative)) continue
+      const text = await readOptional(path.join(dir, relative))
+      if (text !== undefined && isGeneratedPreview(text)) stale.push(path.join(dir, relative))
+    }
+  }
+  for (const [target, text] of writes) {
+    await mkdir(path.dirname(target), { recursive: true })
     const temporary = target + '.' + randomUUID() + '.tmp'
-    await writeFile(temporary, generatedPreview(body))
+    await writeFile(temporary, text)
     await rename(temporary, target)
   }
-  return { files: [...files.keys()], skipped }
+  for (const file of stale) await unlink(file)
+
+  // Bundled placeholder media; `atelier/placeholders/` is owned by Atelier.
+  const placeholders = path.join(dir, 'placeholders')
+  for (const [name, source] of [...media.placeholders].sort()) {
+    const target = path.join(placeholders, name)
+    if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) continue
+    await mkdir(placeholders, { recursive: true })
+    await copyFile(source, target)
+  }
+  for (const file of await listFiles(placeholders)) if (!media.placeholders.has(file)) await unlink(path.join(placeholders, file))
+
+  report.files = [...files.keys(), ...[...media.placeholders.keys()].sort().map(name => 'placeholders/' + name)]
+  report.skipped.sort((a, b) => a.kind === b.kind ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.kind < b.kind ? -1 : 1)
+  report.nonVisual.sort((a, b) => (a.file + a.export < b.file + b.export ? -1 : 1))
+  report.findings.sort((a, b) => (a.file + a.code + a.detail < b.file + b.code + b.detail ? -1 : 1))
+  return report
 }

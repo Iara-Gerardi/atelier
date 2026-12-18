@@ -83,3 +83,46 @@ describe('extractStateCandidates', () => {
     ])
   })
 })
+
+describe('component scoping (B19)', () => {
+  const multi = `
+    import { useState } from 'react'
+    type Block = { type: 'image' | 'link' | 'text'; title: string }
+    export function TemplatePicker() {
+      const [mode, setMode] = useState<'grid' | 'list'>('grid')
+      return <div>{mode === 'grid' ? <p>Grid</p> : <p>List</p>}<button onClick={() => setMode('list')}>List</button></div>
+    }
+    export function TemplateCard({ title }: { title: string }) { return <article>{title}</article> }
+    export function BlockMenu({ block, onClose }: { block: Block; onClose: () => void }) {
+      function onKey(e: { key: string }) { if (e.key === 'Escape') onClose() }
+      return <div onKeyDown={onKey}>{block.type === 'image' ? <img alt="" /> : <p>{block.title}</p>}</div>
+    }
+  `
+
+  it('keys candidates by component and does not leak them into siblings', () => {
+    const states = extractStateCandidates(multi, 'MultiExport.tsx')
+    expect(states.filter((s) => s.component === 'TemplatePicker').map((s) => s.id)).toEqual(['grid', 'list'])
+    expect(states.filter((s) => s.component === 'TemplateCard').map((s) => s.id)).toEqual(['default'])
+  })
+
+  it('ignores event keys and classifies data discriminants with their full path', () => {
+    const states = extractStateCandidates(multi, 'MultiExport.tsx').filter((s) => s.component === 'BlockMenu')
+    expect(states.some((s) => s.value === 'Escape')).toBe(false)
+    expect(states).toContainEqual(expect.objectContaining({ subject: 'data', path: 'block.type', value: 'image' }))
+    // A type in the same file is not a prop union of the component.
+    expect(states.some((s) => s.subject === 'prop' && s.value === 'link')).toBe(false)
+  })
+
+  it('records the subject of props, state and context comparisons', () => {
+    const states = extractStateCandidates(`
+      export function Panel(props: { status: 'idle' | 'busy' }) {
+        const auth = useAuth()
+        const [tab, setTab] = useState('a')
+        return <div>{props.status === 'busy' && <p>Busy</p>}{auth.role === 'admin' && <p>Admin</p>}{tab === 'b' && <p>B</p>}</div>
+      }
+    `, 'Panel.tsx')
+    expect(states.find((s) => s.value === 'busy')).toMatchObject({ subject: 'prop', axis: 'status' })
+    expect(states.find((s) => s.value === 'admin')).toMatchObject({ subject: 'context', path: 'auth.role' })
+    expect(states.find((s) => s.value === 'b')).toMatchObject({ subject: 'state', axis: 'tab' })
+  })
+})
