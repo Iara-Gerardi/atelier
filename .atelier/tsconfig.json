@@ -16,42 +16,15 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "react-jsx",
-    "baseUrl": "..",
     "ignoreDeprecations": "5.0",
     "types": [
       "vite/client",
       "node"
-    ],
-    "paths": {
-      "@/actions/product": [
-        "./.atelier/mocks/actions/product.ts"
-      ],
-      "@/actions/user": [
-        "./.atelier/mocks/actions/user.ts"
-      ],
-      "@/components/ui/Button": [
-        "./.atelier/mocks/components/ui/Button.tsx"
-      ],
-      "@/hooks/useArenaSearch": [
-        "./.atelier/mocks/hooks/useArenaSearch.ts"
-      ],
-      "@/hooks/useRateLimit": [
-        "./.atelier/mocks/hooks/useRateLimit.ts"
-      ],
-      "@/hooks/useRelatedBlocks": [
-        "./.atelier/mocks/hooks/useRelatedBlocks.ts"
-      ],
-      "@/*": [
-        "./*"
-      ]
-    }
+    ]
   },
   "include": [
     "./**/*.ts",
     "./**/*.tsx",
-    "../global.d.ts",
-    "./.atelier/registry/types.ts",
-    "../actions/**/*.ts",
-    "../components/**/*.tsx"
+    "../global.d.ts"
   ]
 }

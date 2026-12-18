@@ -1,7 +1,6 @@
-/// <reference path="../../atelier/atelier-env.d.ts" />
 import { useEffect, useRef } from 'react'
 import ExampleForm from '@/components/ExampleForm'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta<'auth'> = {
   name: 'ExampleForm',

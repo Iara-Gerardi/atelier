@@ -207,7 +207,7 @@ function toRootRelative(root: string, abs: string): string {
 }
 
 /**
- * Compute the `compilerOptions.paths` map for `.atelier/tsconfig.json` (whose
+ * Compute the `compilerOptions.paths` map for `<atelier>/tsconfig.json` (whose
  * `baseUrl` is the project root) from the mirrored mocks and alias prefixes,
  * so type-checking resolves imports exactly as the Vite preview does.
  */
@@ -232,9 +232,10 @@ export function computeTsconfigPaths(config: ResolvedAtelierConfig): Record<stri
 }
 
 /**
- * Rewrite the `paths` block of the given tsconfig from the current mocks,
- * preserving everything else. Returns `true` if the file changed. No-ops when
- * the file is missing.
+ * Rewrite the alias entries of the given tsconfig's `paths` from the current
+ * mocks, preserving everything else (including `paths` entries that are not
+ * under an alias prefix, such as a package you map yourself). Returns `true`
+ * if the file changed. No-ops when the file is missing.
  */
 export function writeTsconfigPaths(config: ResolvedAtelierConfig, tsconfigPath: string): boolean {
   if (!existsSync(tsconfigPath)) return false
@@ -242,7 +243,11 @@ export function writeTsconfigPaths(config: ResolvedAtelierConfig, tsconfigPath: 
     compilerOptions?: { paths?: Record<string, string[]> }
   }
   json.compilerOptions = json.compilerOptions ?? {}
-  const next = computeTsconfigPaths(config)
+  const computed = computeTsconfigPaths(config)
+  const prefixes = Object.keys(config.alias)
+  const managed = (key: string) => key in computed || prefixes.some((prefix) => key === `${prefix}/*` || key.startsWith(`${prefix}/`))
+  const kept = Object.entries(json.compilerOptions.paths ?? {}).filter(([key]) => !managed(key))
+  const next = { ...Object.fromEntries(kept), ...computed }
   if (JSON.stringify(json.compilerOptions.paths) === JSON.stringify(next)) return false
   json.compilerOptions.paths = next
   writeFileSync(tsconfigPath, `${JSON.stringify(json, null, 2)}\n`)

@@ -5,8 +5,8 @@ import {
   type ButtonHTMLAttributes,
   type MouseEvent,
 } from "react";
-import { useSceneAction } from "../../../SceneActionContext";
-import type { Outcome } from "../../../registry/types";
+import { useSceneAction } from "@iaragerardi/atelier/scene";
+import type { Outcome } from "@iaragerardi/atelier/types";
 
 type Variant = "primary" | "secondary" | "ghost";
 type Size = "sm" | "md";

@@ -139,7 +139,10 @@ describe('signals (C9)', () => {
     await client.connect(transport)
     expect(client.getServerVersion()).toEqual(expect.objectContaining({ name: 'atelier', version: packageVersion() }))
     const listed = await client.callTool({ name: 'list_frames', arguments: {} }) as { content: { type: string; text: string }[] }
-    expect(listed.content[0].text).toContain('Greeting')
+    expect(listed.content[0].text).toContain('Greeting [Auto]')
+    // Frame metadata is read statically from the files: no preview, no module execution.
+    const info = await client.callTool({ name: 'get_frame_info', arguments: { frame: 'Greeting' } }) as { content: { type: string; text: string }[] }
+    expect(info.content[0].text).toMatch(/File: src\/atelier\/frames\/(auto\/)?Greeting\.frame\.tsx[\s\S]*Category: Auto[\s\S]*States:\n {2}\w+: Greeting /)
     const pid = transport.pid!
     process.kill(pid, 'SIGTERM')
     const deadline = Date.now() + 3000

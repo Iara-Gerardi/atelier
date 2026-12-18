@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Pagination } from '@/components/ui/Pagination'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'Pagination',

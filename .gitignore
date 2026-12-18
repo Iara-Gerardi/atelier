@@ -15,8 +15,6 @@
 /dist/
 /atelier/generated/
 /atelier/coverage/
-/.atelier/generated/
-/.atelier/coverage/
 
 # next.js
 /.next/

@@ -1,7 +1,7 @@
 import ExampleCard from '@/components/ExampleCard'
 import { setGetUserProfile } from '@/actions/user'
 import { GetUserProfileError } from '@/actions/user.types'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'ExampleCard',

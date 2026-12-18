@@ -1,5 +1,5 @@
 import { Badge } from '@/components/ui/Badge'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'Badge',

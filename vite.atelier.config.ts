@@ -5,7 +5,6 @@ import react from '@vitejs/plugin-react'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
-import type { RegistryEntry } from './.atelier/registry/types'
 import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
 import { loadAtelierConfig } from './.atelier/config/load'
 import { frameVersionsPlugin } from './.atelier/config/frame-versions'
@@ -195,28 +194,6 @@ export function workbenchPlugin(root: string, installed: boolean, globalCss: str
           }
         })
       }
-      server.middlewares.use('/api/registry', async (_req, res) => {
-        try {
-          const mod = await server.ssrLoadModule('/@fs/' + normalizePath(path.join(WORKBENCH_DIR, 'registry/index.ts')))
-          const entries: RegistryEntry[] = mod.registry
-          const payload = entries.map((entry) => ({
-            name: entry.name,
-            category: entry.category,
-            tags: entry.tags ?? [],
-            states: Object.fromEntries(
-              Object.entries(entry.states).map(([key, state]) => [
-                key,
-                { description: state.description ?? null },
-              ])
-            ),
-          }))
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify(payload))
-        } catch (err) {
-          res.statusCode = 500
-          res.end(JSON.stringify({ error: String(err) }))
-        }
-      })
     },
   }
 }
@@ -293,8 +270,6 @@ export default defineConfig(async (env) => {
         { find: '/.atelier/main.tsx', replacement: path.join(WORKBENCH_DIR, 'main.tsx') },
         { find: /^@iaragerardi\/atelier\/scene$/, replacement: SCENE_ENTRY },
         { find: 'atelier:project', replacement: atelierDir(root) },
-        { find: 'atelier:oldframes', replacement: path.join(root, '.atelier/frames') },
-        { find: 'atelier:oldscenes', replacement: path.join(root, '.atelier/scenes') },
         { find: 'atelier:frames', replacement: atelier.framesDir },
         { find: 'atelier:scenes', replacement: path.join(atelierDir(root), 'scenes') },
         ...(atelier.globalCss ? [{ find: STYLES_ALIAS, replacement: atelier.globalCss }] : []),

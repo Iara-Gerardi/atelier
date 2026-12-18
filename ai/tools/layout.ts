@@ -13,8 +13,7 @@ export function atelierDir(root: string) {
   return path.resolve(root, sourceDir(root), 'atelier')
 }
 
+/** Absolute path of a project file inside the Atelier folder (`atelier/` or `src/atelier/`). */
 export function readPath(root: string, file: string) {
-  const current = path.join(atelierDir(root), file)
-  const legacy = path.resolve(root, '.atelier', file)
-  return !existsSync(current) && existsSync(legacy) ? legacy : current
+  return path.join(atelierDir(root), file)
 }

@@ -1,6 +1,6 @@
 import ExampleRelatedBlocks from '@/components/ExampleRelatedBlocks'
 import { setUseRelatedBlocks } from '@/hooks/useRelatedBlocks'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'ExampleRelatedBlocks',

@@ -23,7 +23,7 @@ export const lineOf = (node: ts.Node): number => node.getSourceFile().getLineAnd
 
 const anywhere = new Set(['node_modules', '.git'])
 const rootOnly = new Set(['.next', '.vercel', 'coverage', 'dist', 'build', 'out', '.devtools', '.cache'])
-const generatedPrefixes = ['atelier/generated/', 'src/atelier/generated/', 'atelier/coverage/', 'src/atelier/coverage/', '.atelier/generated/', '.atelier/coverage/']
+const generatedPrefixes = ['atelier/generated/', 'src/atelier/generated/', 'atelier/coverage/', 'src/atelier/coverage/']
 
 /**
  * Build output and Atelier's own generated folders. Folder names such as
@@ -132,6 +132,36 @@ export function namedValue(sf: ts.SourceFile, name: string): ts.Expression | und
 export function defaultValue(sf: ts.SourceFile): ts.Expression | undefined {
   const exp = sf.statements.find(ts.isExportAssignment)
   return exp?.expression
+}
+/** What a `*.frame.tsx` declares, read statically (never executed). */
+export interface StaticFrame {
+  name: string
+  category?: string
+  tags: string[]
+  /** `meta.variants`; `undefined` when an entry is not a string literal. */
+  axes: string[] | undefined
+  states: { key: string; expression: ts.Expression; description?: string }[]
+}
+
+/**
+ * The one static reader of frame files, shared by the project scan and the
+ * frame catalog (MCP, scene generator). Returns `undefined` when the name or
+ * the states cannot be resolved without running the module.
+ */
+export function readStaticFrame(sf: ts.SourceFile): StaticFrame | undefined {
+  const meta = namedValue(sf, 'meta')
+  const name = stringValue(property(meta, 'name'))
+  const entries = objectEntries(defaultValue(sf))
+  if (!name || !entries) return undefined
+  const axesNode = property(meta, 'variants')
+  const axes = axesNode ? arrayValues(axesNode)?.map(value => stringValue(value)) : []
+  return {
+    name,
+    category: stringValue(property(meta, 'category')),
+    tags: (arrayValues(property(meta, 'tags')) ?? []).flatMap(value => stringValue(value) ?? []),
+    axes: axes && axes.every((axis): axis is string => Boolean(axis)) ? axes : undefined,
+    states: entries.map(([key, expression]) => ({ key, expression, description: stringValue(property(expression, 'description')) })),
+  }
 }
 export function readText(root: string, file: string): string { return readFileSync(path.join(root, file), 'utf8') }
 

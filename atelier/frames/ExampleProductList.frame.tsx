@@ -1,7 +1,7 @@
 import ExampleProductList from '@/components/ExampleProductList'
 import { setGetProducts } from '@/actions/product'
 import { GetProductsError } from '@/actions/product.types'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'ExampleProductList',

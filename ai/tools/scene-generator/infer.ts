@@ -1,14 +1,20 @@
 import ts from 'typescript'
-import { defaultValue, namedValue, objectEntries, property, stringValue, arrayValues } from '../project-graph/source'
+import { posix, readStaticFrame } from '../project-graph/source'
 import { atelierDir, readPath } from '../layout'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 
-/** One registered frame, statically parsed from a `*.frame.tsx` file. */
+/** One frame, statically parsed from a `*.frame.tsx` file (never executed). */
 export interface FrameCatalogEntry {
   name: string
+  /** Project-relative path of the frame file. */
+  file: string
+  category?: string
+  tags: string[]
   states: string[]
+  /** State descriptions that are string literals. */
+  descriptions: Record<string, string>
   variants: string[]
 }
 
@@ -119,25 +125,24 @@ function extractTopLevelKeys(body: string): string[] {
   return keys
 }
 
-function parseFrameFile(source: string): FrameCatalogEntry | null {
-  const sf = ts.createSourceFile('preview.tsx', source, ts.ScriptTarget.Latest, true)
-  const meta = namedValue(sf, 'meta')
-  const name = stringValue(property(meta, 'name'))
-  if (!name) return null
-  const variants = (arrayValues(property(meta, 'variants')) ?? []).flatMap(value => stringValue(value) ?? [])
-  const states = (objectEntries(defaultValue(sf)) ?? []).map(([key]) => key)
-  return { name, states, variants }
-}
-
-/** Build the frame catalog by statically parsing every `atelier/frames/*.frame.tsx`. */
-export async function buildFrameCatalog(rootDir: string): Promise<FrameCatalogEntry[]> {
-  const files = await walkFrameFiles(path.join(atelierDir(rootDir), 'frames'))
-  files.push(...await walkFrameFiles(path.resolve(rootDir, '.atelier/frames')))
+/**
+ * Build the frame catalog by statically parsing every `*.frame.tsx` under the
+ * frames directory (default `<atelier>/frames`; pass the configured `framesDir`).
+ */
+export async function buildFrameCatalog(rootDir: string, framesDir = path.join(atelierDir(rootDir), 'frames')): Promise<FrameCatalogEntry[]> {
   const catalog: FrameCatalogEntry[] = []
-  for (const file of files) {
-    const source = await readFile(file, 'utf8')
-    const entry = parseFrameFile(source)
-    if (entry) catalog.push(entry)
+  for (const file of await walkFrameFiles(framesDir)) {
+    const frame = readStaticFrame(ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true))
+    if (!frame) continue
+    catalog.push({
+      name: frame.name,
+      file: posix(path.relative(rootDir, file)),
+      category: frame.category,
+      tags: frame.tags,
+      states: frame.states.map(state => state.key),
+      descriptions: Object.fromEntries(frame.states.flatMap(state => state.description ? [[state.key, state.description]] : [])),
+      variants: frame.axes ?? [],
+    })
   }
   return catalog.sort((a, b) => a.name.localeCompare(b.name))
 }

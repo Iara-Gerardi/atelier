@@ -213,10 +213,6 @@ export interface FrameMeta<TKeys extends VariantKey = never> {
   layout?: 'centered' | 'fullscreen'
 }
 
-export interface RegistryEntry extends FrameMeta<VariantKey> {
-  states: Record<StateKey, ComponentState<VariantKey>>
-}
-
 /**
  * Props of the default export of `atelier/providers.tsx`. It wraps every
  * frame render. Export `variants` from the same file (e.g.

@@ -1,7 +1,7 @@
 import ExampleSearchTab from '@/components/ExampleSearchTab'
 import { setUseArenaSearch } from '@/hooks/useArenaSearch'
 import { setUseRateLimit } from '@/hooks/useRateLimit'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'ExampleSearchTab',

@@ -58,7 +58,7 @@ const files = packed.files.map(f => f.path)
 const pkg = JSON.parse(readFileSync(path.join(repo, 'package.json'), 'utf8'))
 check('package.json declares a license', typeof pkg.license === 'string' && pkg.license.length > 0, pkg.license)
 check('tarball ships a LICENSE file', files.some(f => /^LICEN[CS]E/i.test(f)))
-const exampleFiles = files.filter(f => f === 'atelier.config.ts' || /^\.atelier\/(mocks|frames|scenes|plans|states|config|generated)\//.test(f) || /^(\.agents|\.github|\.claude|app|components|features|scripts|ai)\//.test(f) || /\.test\.tsx?$/.test(f) || f === '.atelier/tsconfig.json' || f === '.atelier/ai.config.json')
+const exampleFiles = files.filter(f => f === 'atelier.config.ts' || /^\.atelier\/config\//.test(f) || /^(atelier|\.agents|\.github|\.claude|app|components|features|scripts|ai)\//.test(f) || /\.test\.tsx?$/.test(f) || f === '.atelier/tsconfig.json')
 check('tarball ships no example-app files, sources of the Node code or tests', exampleFiles.length === 0, exampleFiles.join(', '))
 check('tarball ships the compiled CLI, Vite config and type entries', ['dist/cli.js', 'dist/vite.config.js', 'dist/config.js', 'dist/config.d.ts', 'dist/types.d.ts', 'dist/scene.d.ts', 'dist/workbench/workbench.css'].every(f => files.includes(f)))
 const exportTargets = []
@@ -276,7 +276,7 @@ export default states
         await client.connect(transport)
         check(`[${name}] mcp reports the package version`, client.getServerVersion()?.version === pkg.version, JSON.stringify(client.getServerVersion()))
         const listed = await client.callTool({ name: 'list_frames', arguments: {} })
-        check(`[${name}] mcp list_frames sees the live preview`, /ManualGreeting \[Manual\]/.test(listed.content?.[0]?.text ?? ''), JSON.stringify(listed).slice(0, 400))
+        check(`[${name}] mcp list_frames reads the frame files`, /ManualGreeting \[Manual\]/.test(listed.content?.[0]?.text ?? ''), JSON.stringify(listed).slice(0, 400))
         const nav = await client.callTool({ name: 'navigate_to_frame', arguments: { frame: 'ManualGreeting', state: 'default' } })
         const text = nav.content?.find(item => item.type === 'text')?.text ?? ''
         check(`[${name}] mcp navigate_to_frame returns a screenshot and the rendered text`, !nav.isError && nav.content?.some(item => item.type === 'image' && item.mimeType === 'image/png') && /manual-en/.test(text), JSON.stringify(nav).slice(0, 600))

@@ -34,7 +34,7 @@ async function makeProject(withFrame: boolean, extra: Record<string, string> = {
     }`,
     'app/complete/page.tsx': 'export default function Complete() { return <p>Done</p> }',
     '.env.local': 'DO_NOT_PUT_THIS_IN_A_PROMPT=secret',
-    ...(withFrame ? { '.atelier/frames/Shop.frame.tsx': existingFrame } : {}),
+    ...(withFrame ? { 'atelier/frames/Shop.frame.tsx': existingFrame } : {}),
     ...extra,
   }
   for (const [file, text] of Object.entries(files)) {
@@ -111,7 +111,7 @@ test('runs three bounded workflows concurrently and preserves grounded declarati
   expect(result.states.definitions.find(frame => frame.name === 'Shop')).toMatchObject({
     declared: ['ready'], proposed: [{ key: 'loading' }],
   })
-  expect(await readFile(path.join(root, '.atelier/frames/Shop.frame.tsx'), 'utf8')).toBe(existingFrame)
+  expect(await readFile(path.join(root, 'atelier/frames/Shop.frame.tsx'), 'utf8')).toBe(existingFrame)
   expect(await runAtelierInit({ rootDir: root })).toEqual(expect.objectContaining({ fingerprint: result.fingerprint }))
   expect(generate).toHaveBeenCalledTimes(3)
 })

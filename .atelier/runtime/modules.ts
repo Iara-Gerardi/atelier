@@ -34,7 +34,6 @@ export interface NetworkModule {
 type Loader<T> = () => Promise<T>
 
 export const frameLoaders: Record<string, Loader<FrameModule>> = {
-  ...import.meta.glob<FrameModule>('atelier:oldframes/**/*.frame.tsx'),
   ...import.meta.glob<FrameModule>('atelier:frames/**/*.frame.tsx'),
 }
 

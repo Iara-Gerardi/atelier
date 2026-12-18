@@ -1,4 +1,4 @@
-import type { VariantAxis } from '../.atelier/registry/types'
+import type { VariantAxis } from '@iaragerardi/atelier/types'
 
 /**
  * Global axes of the example app. Anything that's really "this page is in

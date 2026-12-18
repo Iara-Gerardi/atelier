@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parseAtelierConfig, resolveConfig } from './index'
+import { parseAtelierConfig, resolveConfig, writeTsconfigPaths } from './index'
+import { readFileSync } from 'node:fs'
 import { loadAtelierConfig } from './load'
 
 describe('atelier config', () => {
@@ -50,6 +51,18 @@ describe('aliases from the host tsconfig (C5)', () => {
   it('lets atelier.config alias add to or override tsconfig aliases', () => {
     const root = project({ compilerOptions: { paths: { '~/*': ['./src/*'] } } })
     expect(resolveConfig({ alias: { '~': 'lib', '@': '.' } }, root).alias).toEqual({ '~': path.join(root, 'lib'), '@': root })
+  })
+
+  it('tsconfig sync rewrites alias and mock paths and keeps entries it does not manage', () => {
+    const root = project({ compilerOptions: { paths: { '@/*': ['./*'] } } }, {
+      'atelier/mocks/actions/user.ts': 'export {}',
+      'atelier/tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/stale': ['./gone.ts'], 'pkg/types': ['./types.ts'] } } }),
+    })
+    const tsconfig = path.join(root, 'atelier/tsconfig.json')
+    expect(writeTsconfigPaths(resolveConfig({}, root), tsconfig)).toBe(true)
+    const paths = JSON.parse(readFileSync(tsconfig, 'utf8')).compilerOptions.paths
+    expect(paths).toEqual({ 'pkg/types': ['./types.ts'], '@/actions/user': ['./atelier/mocks/actions/user.ts'], '@/*': ['./*'] })
+    expect(writeTsconfigPaths(resolveConfig({}, root), tsconfig)).toBe(false)
   })
 
   it('falls back to @ → source dir without tsconfig paths', () => {

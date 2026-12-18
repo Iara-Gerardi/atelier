@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { generateFrameInputSchema, runGenerateFrame } from '../../ai/tools/generate-frame'
 import { generateSceneInputSchema, runGenerateScene } from '../../ai/tools/generate-scene'
 import { runProjectScan } from '../../ai/tools/project-graph/run'
-import { buildFrameCatalog } from '../../ai/tools/scene-generator/infer'
+import { buildFrameCatalog, type FrameCatalogEntry } from '../../ai/tools/scene-generator/infer'
 import { scanProject } from '../../ai/tools/project-graph/scan'
 import { coveragePlanSchema } from '../../ai/tools/project-graph/coverage'
 import { runFrameCoverage } from '../../ai/tools/project-graph/capture'
@@ -22,58 +22,27 @@ const { values: cliOptions } = parseArgs({
 })
 const ROOT = path.resolve(cliOptions.root ?? process.env.ATELIER_ROOT ?? process.cwd())
 
-let configuredPort: number | undefined
+let config: Promise<{ port: number; framesDir?: string }> | undefined
+const projectConfig = () => config ??= loadAtelierConfig(ROOT).then(({ config }) => config, () => ({ port: 5173, framesDir: undefined }))
+
 /**
  * Where the preview runs: --url, ATELIER_URL, the URL a running
  * `atelier preview` recorded, then the port from atelier.config.ts. Resolved on
  * every call, so the preview may be started after the MCP server.
  */
 async function previewOrigin(): Promise<string> {
-  if (configuredPort === undefined) {
-    configuredPort = await loadAtelierConfig(ROOT).then(({ config }) => config.port, () => 5173)
-  }
-  return resolvePreviewOrigin(ROOT, { url: cliOptions.url, port: configuredPort })
+  return resolvePreviewOrigin(ROOT, { url: cliOptions.url, port: (await projectConfig()).port })
 }
 
 // ---------------------------------------------------------------------------
-// Types
+// Frame catalog: frame files read statically, never executed
 // ---------------------------------------------------------------------------
 
-interface StateInfo {
-  description: string | null
+async function listFrames(): Promise<FrameCatalogEntry[]> {
+  return buildFrameCatalog(ROOT, (await projectConfig()).framesDir)
 }
 
-interface FrameInfo {
-  name: string
-  category: string
-  tags: string[]
-  states: Record<string, StateInfo>
-}
-
-// ---------------------------------------------------------------------------
-// Frame registry: live from the running preview, static parse as fallback
-// ---------------------------------------------------------------------------
-
-async function fetchFrames(): Promise<{ frames: FrameInfo[]; live: boolean }> {
-  try {
-    const res = await fetch(`${await previewOrigin()}/api/registry`, { signal: AbortSignal.timeout(2000) })
-    if (res.ok) return { frames: (await res.json()) as FrameInfo[], live: true }
-  } catch {
-    // Preview not running: fall back to parsing the frame files.
-  }
-  const catalog = await buildFrameCatalog(ROOT)
-  return {
-    live: false,
-    frames: catalog.map((entry) => ({
-      name: entry.name,
-      category: '',
-      tags: [],
-      states: Object.fromEntries(entry.states.map((state) => [state, { description: null }])),
-    })),
-  }
-}
-
-function findFrame(frames: FrameInfo[], name: string): FrameInfo {
+function findFrame(frames: FrameCatalogEntry[], name: string): FrameCatalogEntry {
   const frame = frames.find((f) => f.name === name)
   if (!frame) {
     const available = frames.map((f) => f.name).join(', ')
@@ -81,8 +50,6 @@ function findFrame(frames: FrameInfo[], name: string): FrameInfo {
   }
   return frame
 }
-
-const STATIC_NOTE = '(static parse: start `npx atelier preview` for categories, tags and state descriptions)'
 
 // ---------------------------------------------------------------------------
 // Playwright browser (optional peer, lazy, shared)
@@ -110,6 +77,9 @@ process.on('SIGHUP', () => void shutdown(129))
 
 interface FrameCapture {
   url: string
+  /** The frame's outcome kind (`ready`, `empty`, `render-error`, …), as on the toolbar badge. */
+  outcome: string
+  settled: boolean
   screenshot: string
   errors: string[]
   text: string
@@ -129,12 +99,18 @@ async function captureFrame(frame: string, state: string): Promise<FrameCapture>
   page.on('console', onConsole)
   try {
     const url = workbenchUrl(await previewOrigin(), { frame, state })
-    const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 30_000 })
+    const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 }).catch((error: Error) => {
+      throw new Error(`Atelier preview is not reachable at ${url} (${error.message.split('\n')[0]}). Start it with \`npx atelier preview\`, or pass --url / ATELIER_URL.`)
+    })
     if (!response || response.status() >= 400) throw new Error(`The workbench answered ${response?.status() ?? 'nothing'} at ${url}.`)
-    await page.waitForTimeout(300)
+    // The same settle signal as the outcome badge, the canvas and coverage.
+    const host = page.locator('iframe[data-atelier-frame-host]').first()
+    const settled = await page.locator('iframe[data-atelier-frame-host][data-atelier-settled]').first()
+      .waitFor({ timeout: 15_000 }).then(() => true, () => false)
+    const outcome = (await host.getAttribute('data-atelier-outcome', { timeout: 2000 }).catch(() => null)) ?? 'unknown'
     const texts = await Promise.all(page.frames().map(item => item.locator('body').innerText({ timeout: 2000 }).catch(() => '')))
     const screenshot = (await page.screenshot({ type: 'png' })).toString('base64')
-    return { url, screenshot, errors, text: texts.filter(Boolean).join('\n---\n').slice(0, 4000) }
+    return { url, screenshot, errors, outcome, settled, text: texts.filter(Boolean).join('\n---\n').slice(0, 4000) }
   } finally {
     page.off('pageerror', onError)
     page.off('console', onConsole)
@@ -184,22 +160,17 @@ server.tool(
 
 server.tool(
   'list_frames',
-  'List registered Atelier frames with their states. Works without the preview (static parse); with `npx atelier preview` running it also returns categories, tags and state descriptions.',
+  'List the Atelier frames with their states, read statically from the frame files (the preview does not need to run).',
   {
     category: z.string().optional().describe('Filter by category name (case-sensitive)'),
     tag: z.string().optional().describe('Filter by tag (case-sensitive)'),
   },
   async ({ category, tag }) => {
-    const { frames, live } = await fetchFrames()
-    const filtered = frames.filter((f) => {
-      if (category && f.category !== category) return false
-      if (tag && !f.tags.includes(tag)) return false
-      return true
-    })
+    const filtered = (await listFrames()).filter((f) => (!category || f.category === category) && (!tag || f.tags.includes(tag)))
     const text = filtered
-      .map((f) => `${f.name}${f.category ? ` [${f.category}]` : ''}${f.tags.length ? ` (${f.tags.join(', ')})` : ''} — states: ${Object.keys(f.states).join(', ')}`)
+      .map((f) => `${f.name}${f.category ? ` [${f.category}]` : ''}${f.tags.length ? ` (${f.tags.join(', ')})` : ''} — states: ${f.states.join(', ')}`)
       .join('\n')
-    return { content: [{ type: 'text', text: [text || 'No frames match the filter.', live ? '' : STATIC_NOTE].filter(Boolean).join('\n') }] }
+    return { content: [{ type: 'text', text: text || 'No frames match the filter.' }] }
   }
 )
 
@@ -207,23 +178,21 @@ server.tool(
 
 server.tool(
   'get_frame_info',
-  "Inspect one frame's states and metadata. Works without the preview (static parse); descriptions need `npx atelier preview` running.",
+  "Inspect one frame's file, category, tags, variant axes and states (with their descriptions when they are string literals).",
   {
     frame: z.string().describe('Exact frame name (meta.name, e.g. "Badge", "ExampleSearchTab")'),
   },
   async ({ frame }) => {
-    const { frames, live } = await fetchFrames()
-    const entry = findFrame(frames, frame)
+    const entry = findFrame(await listFrames(), frame)
     const lines = [
       `Frame: ${entry.name}`,
-      `Category: ${entry.category || '(unknown)'}`,
+      `File: ${entry.file}`,
+      `Category: ${entry.category ?? '(none)'}`,
       `Tags: ${entry.tags.join(', ') || '(none)'}`,
+      `Variant axes: ${entry.variants.join(', ') || '(none)'}`,
       '',
       'States:',
-      ...Object.entries(entry.states).map(
-        ([key, { description }]) => `  ${key}: ${description ?? '(no description)'}`
-      ),
-      ...(live ? [] : ['', STATIC_NOTE]),
+      ...entry.states.map((key) => `  ${key}: ${entry.descriptions[key] ?? '(no description)'}`),
     ]
     return { content: [{ type: 'text', text: lines.join('\n') }] }
   }
@@ -233,23 +202,21 @@ server.tool(
 
 server.tool(
   'navigate_to_frame',
-  'Open a frame state in the running Atelier preview (headless Chromium) and return a screenshot, page errors and the rendered text. Requires `npx atelier preview` running and the optional `playwright` package.',
+  'Open a frame state in the running Atelier preview (headless Chromium), wait until it settles, and return its outcome (ready, empty, render-error, …), a screenshot, page errors and the rendered text. Requires `npx atelier preview` running and the optional `playwright` package.',
   {
     frame: z.string().describe('Exact frame name'),
     state: z.string().describe('State key to activate'),
   },
   async ({ frame, state }) => {
-    const origin = await previewOrigin()
-    const res = await fetch(`${origin}/api/registry`, { signal: AbortSignal.timeout(5000) }).catch(() => null)
-    if (!res?.ok) throw new Error(`Atelier preview is not reachable at ${origin}. Start it with \`npx atelier preview\`, or pass --url / ATELIER_URL.`)
-    const entry = findFrame((await res.json()) as FrameInfo[], frame)
-    if (!(state in entry.states)) {
-      const available = Object.keys(entry.states).join(', ')
+    const entry = findFrame(await listFrames(), frame)
+    if (!entry.states.includes(state)) {
+      const available = entry.states.join(', ')
       throw new Error(`State "${state}" not found in "${frame}". Available: ${available}`)
     }
     const capture = await captureFrame(frame, state)
     const summary = [
       `Opened ${frame} / ${state} at ${capture.url}`,
+      `Outcome: ${capture.outcome}${capture.settled ? '' : ' (not settled after 15 s)'}`,
       capture.errors.length ? `Errors:\n${capture.errors.map(error => `  - ${error}`).join('\n')}` : 'Errors: none',
       '',
       'Rendered text:',

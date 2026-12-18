@@ -2,7 +2,7 @@ import ts from 'typescript'
 import path from 'node:path'
 import { readFeatures } from './catalog'
 import { analyzeBranches } from './branches'
-import { arrayValues, compare, defaultValue, fileId, frameId, hash, lineOf, namedValue, objectEntries, posix, property, readSources, sharedSourceFile, sourceFingerprint, stateId, stringValue, symbolId } from './source'
+import { arrayValues, compare, defaultValue, fileId, frameId, hash, lineOf, namedValue, objectEntries, posix, property, readSources, readStaticFrame, sharedSourceFile, sourceFingerprint, stateId, stringValue, symbolId } from './source'
 import type { EntryPoint, Finding, FrameInfo, GraphEdge, GraphNode, ProjectGraph } from './types'
 import { readHostTsconfig } from '../tsconfig'
 import { unresolvedImportProblem } from './unresolved'
@@ -183,12 +183,10 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
   const frames: FrameInfo[] = []
   for (const sf of sourceFiles.filter(sf => sf.fileName.endsWith('.frame.tsx'))) {
     const file = relative(sf)
-    const meta = namedValue(sf, 'meta')
-    const name = stringValue(property(meta, 'name'))
-    const stateEntries = objectEntries(defaultValue(sf))
-    const axesNode = property(meta, 'variants')
-    const axes = axesNode ? arrayValues(axesNode)?.map(v => stringValue(v)) : []
-    if (!name || !stateEntries || !axes || axes.some(v => !v)) { warn('dynamic-frame', file, 'Cannot resolve frame name, states or variants statically.', 'error'); continue }
+    const frame = readStaticFrame(sf)
+    if (!frame?.axes) { warn('dynamic-frame', file, 'Cannot resolve frame name, states or variants statically.', 'error'); continue }
+    const { name, axes } = frame
+    const stateEntries = frame.states.map(state => [state.key, state.expression] as const)
     if (frames.some(frame => frame.name === name)) warn('duplicate-frame', file, `Duplicate registry name ${name}.`, 'error')
     const id = frameId(file)
     addNode({ id, kind: 'frame', name, file, hash: files[file] })
@@ -198,13 +196,13 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
       addNode({ id: sid, kind: 'state', name: state, file, line: lineOf(expression), hash: hash(expression.getText()) })
       addEdge(id, sid, 'contains', file, lineOf(expression))
     }
-    for (const axis of axes as string[]) {
+    for (const axis of axes) {
       if (!variants[axis]) warn('unknown-variant', file, `Unknown variant ${axis}.`, 'error')
       else addEdge(id, `variant:${axis}`, 'variant', file)
     }
     const components = [...(frameComponents.get(file) ?? [])].sort()
     for (const target of components) addEdge(id, target, 'represents', file)
-    frames.push({ id, file, name, states: stateEntries.map(([key]) => key), variants: axes as string[], components })
+    frames.push({ id, file, name, states: stateEntries.map(([key]) => key), variants: axes, components })
   }
 
   const referenceFrame = (from: string, file: string, value: ts.Expression, parentFrame?: string) => {

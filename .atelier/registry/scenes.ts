@@ -13,7 +13,6 @@ interface SceneModule {
 }
 
 const sceneLoaders: Record<string, () => Promise<SceneModule>> = {
-  ...import.meta.glob<SceneModule>('atelier:oldscenes/**/*.scene.tsx'),
   ...import.meta.glob<SceneModule>('atelier:scenes/**/*.scene.tsx'),
 }
 

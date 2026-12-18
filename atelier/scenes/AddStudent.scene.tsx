@@ -1,4 +1,4 @@
-import type { SceneDef, SceneMeta } from '@/.atelier/registry/types'
+import type { SceneDef, SceneMeta } from '@iaragerardi/atelier/types'
 
 export const meta: SceneMeta = {
   name: 'AddStudent',

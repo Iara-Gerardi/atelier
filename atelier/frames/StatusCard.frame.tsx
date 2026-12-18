@@ -1,5 +1,5 @@
 import { StatusCard } from '@/components/StatusCard'
-import type { StateKey, ComponentState, FrameMeta } from '@/.atelier/registry/types'
+import type { StateKey, ComponentState, FrameMeta } from '@iaragerardi/atelier/types'
 
 export const meta: FrameMeta = {
   name: 'StatusCard',
