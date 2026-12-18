@@ -264,7 +264,7 @@ const scene: SceneDef = {
 
 ### Project scan
 
-`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. The indicator counts every severity (“2 errors · 1 warning · 138 notes”, or “No errors · 138 notes”); notes (info findings such as unresolved CSS imports or frames without a feature) are listed collapsed in its popover. If a frame throws, or a frame module fails to load, the workbench shows an error for that frame and keeps working.
+`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. The indicator counts every severity (“2 errors · 1 warning · 138 notes”, or “No errors · 138 notes”); notes (info findings such as unresolved CSS imports or frames without a feature) are listed collapsed in its popover. “· previews stale” means sources changed since `atelier init` generated the previews. If a frame throws, or a frame module fails to load, the workbench shows an error for that frame and keeps working.
 
 ## Mocking server actions and hooks
 
