@@ -50,14 +50,3 @@ export function readProjectEnv(root: string, keys: readonly string[]): Record<st
   }
   return result
 }
-
-/**
- * Copy the requested keys from the project's `.env*` files into
- * `process.env` when they are not already set. SDKs such as `ai` read their
- * credentials from `process.env`, so the key variables have to live there.
- */
-export function loadProjectEnvKeys(root: string, keys: readonly string[]): void {
-  for (const [key, value] of Object.entries(readProjectEnv(root, keys))) {
-    if (process.env[key] === undefined || process.env[key] === '') process.env[key] = value
-  }
-}

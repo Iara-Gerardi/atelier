@@ -2,7 +2,7 @@
 // never an in-process import: C1 slipped through because no test did this.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
-import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { packageRoot, packageVersion } from '../../ai/tools/package'
@@ -69,17 +69,35 @@ describe('atelier CLI contract (C10)', () => {
 })
 
 describe('atelier commands in a project (C1, C11)', () => {
-  it('init without flags succeeds with no API key (C1)', () => {
+  it('init without flags succeeds and stays local until model use is opted into (C1, C8)', () => {
     const result = atelier(os.tmpdir(), 'init', '--root', root)
     expect(result.status, out(result)).toBe(0)
-    expect(out(result)).toContain('No API key')
+    expect(out(result)).toContain('Local analysis only')
     expect(existsSync(path.join(root, 'src/atelier/generated/init.json'))).toBe(true)
   }, 120_000)
 
-  it('gen-frame no longer crashes on env loading (C1)', () => {
+  it('gen-frame works on a src/ file with the project alias and writes nothing in preview (C1, C12, B16)', () => {
     const result = atelier(root, 'gen-frame', '--src', 'src/components/Greeting.tsx', '--preview')
-    expect(out(result)).not.toMatch(/loadEnvConfig|Cannot read properties of undefined/)
+    expect(result.status, out(result)).toBe(0)
+    expect(out(result)).toMatch(/src\/atelier\/frames\/Greeting\.frame\.tsx[\s\S]*import \{ Greeting as Preview \} from "\.\.\/\.\.\/components\/Greeting"/)
+    expect(existsSync(path.join(root, 'src/atelier/frames/Greeting.frame.tsx'))).toBe(false)
   }, 120_000)
+
+  it('gen-frame writes once and refuses to replace the frame without --force (B16)', () => {
+    const first = atelier(root, 'gen-frame', 'src/components/Greeting.tsx')
+    expect(first.status, out(first)).toBe(0)
+    const frame = path.join(root, 'src/atelier/frames/Greeting.frame.tsx')
+    writeFileSync(frame, readFileSync(frame, 'utf8') + '// mine\n')
+    const second = atelier(root, 'gen-frame', 'src/components/Greeting.tsx')
+    expect(second.status).toBe(1)
+    expect(out(second)).toContain('Pass --force')
+    expect(readFileSync(frame, 'utf8')).toContain('// mine')
+    expect(atelier(root, 'gen-frame', 'src/components/Greeting.tsx', '--force').status).toBe(0)
+    expect(readFileSync(frame, 'utf8')).not.toContain('// mine')
+    // Back to the generated auto frame for the tests that follow.
+    rmSync(frame)
+    expect(atelier(root, 'init', '--static').status).toBe(0)
+  }, 180_000)
 
   it('scan from a subdirectory works on the project root (C11)', () => {
     const result = atelier(path.join(root, 'src/components'), 'scan', '--ci')

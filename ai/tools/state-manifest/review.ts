@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { loadProjectEnvKeys } from '../env'
+import { readProjectEnv } from '../env'
 import type { StateCandidate } from './extract'
 
 export const DEFAULT_JEV_MODEL = 'jev-latest'
@@ -30,18 +30,18 @@ export async function reviewStateCandidatesWithJev(params: {
   rootDir?: string
 }): Promise<StateReview[]> {
   const rootDir = path.resolve(params.rootDir ?? process.cwd())
-  loadProjectEnvKeys(rootDir, ['TYPESAFE_API_KEY', 'JEV_API'])
-
-  const apiKey = process.env.TYPESAFE_API_KEY ?? process.env.JEV_API
+  const env = readProjectEnv(rootDir, ['TYPESAFE_API_KEY', 'JEV_API'])
+  const apiKey = env.TYPESAFE_API_KEY ?? env.JEV_API
   if (!apiKey) {
     throw new Error(
-      'Jev validation requires TYPESAFE_API_KEY or JEV_API. Set your TypeSafe AI key in .env.local, or pass --no-review.'
+      'Jev validation requires TYPESAFE_API_KEY or JEV_API. Set your TypeSafe AI key in .env.local.'
     )
   }
 
   const questions = buildJevQuestions(params.candidates)
   const response = await fetch(TYPESAFE_SYSTEM_ONE_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(60_000),
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',

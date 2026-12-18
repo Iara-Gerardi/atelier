@@ -3,7 +3,7 @@ import path from 'node:path'
 import { ImportRef, printJsxAttribute, printLit, type PrintContext } from './literals'
 import type { AdapterResult } from './adapters'
 import type { FramePlan } from './scenarios'
-import { posix } from '../project-graph/source'
+import { posix, sharedSourceFile } from '../project-graph/source'
 
 /**
  * Prints a frame module from a FramePlan. Each state is a typed props object
@@ -54,12 +54,13 @@ export function emitFrame(plan: FramePlan, options: { name: string; frameFile: s
   }
   const body: string[] = []
   const renders: string[] = []
-  const variantArgs = plan.axes.length ? 'variants: Record<string, string>' : ''
+  const bindings = Object.entries(plan.bindings)
+  const variantArgs = bindings.length ? 'variants: Record<string, string>' : ''
   plan.scenarios.forEach((planned, index) => {
     const name = 'state' + index
     const entries: string[] = []
     for (const [prop, value] of planned.props) entries.push((/^[A-Za-z_$][\w$]*$/.test(prop) ? prop : JSON.stringify(prop)) + ': ' + printLit(value, context))
-    for (const axis of plan.axes) entries.push(JSON.stringify(axis) + ': variants[' + JSON.stringify(axis) + '] as Props[' + JSON.stringify(axis) + ']')
+    for (const [prop, axis] of bindings) entries.push(JSON.stringify(prop) + ': variants[' + JSON.stringify(axis) + '] as Props[' + JSON.stringify(prop) + ']')
     const object = entries.length ? '{ ' + entries.join(', ') + ' }' : '{}'
     body.push(`// ${planned.scenario.key}`)
     body.push(variantArgs ? `const ${name} = (${variantArgs}) => (${object} satisfies Props)` : `const ${name} = ${object} satisfies Props`)
@@ -68,7 +69,7 @@ export function emitFrame(plan: FramePlan, options: { name: string; frameFile: s
       const wrapper = adapterName(id)
       if (wrapper) element = `<${wrapper} ${printJsxAttribute('value', value, context)}>${element}</${wrapper}>`
     }
-    renders.push(`  ${JSON.stringify(planned.scenario.key)}: { description: ${JSON.stringify(planned.scenario.description)}, scenario: scenarios[${JSON.stringify(planned.scenario.key)}], render: (${plan.axes.length ? '{ variants }: { variants: Record<string, string> }' : ''}) => ${element} },`)
+    renders.push(`  ${JSON.stringify(planned.scenario.key)}: { description: ${JSON.stringify(planned.scenario.description)}, scenario: scenarios[${JSON.stringify(planned.scenario.key)}], render: (${bindings.length ? '{ variants }: { variants: Record<string, string> }' : ''}) => ${element} },`)
   })
 
   const component = plan.exported === 'default' ? 'Preview' : `{ ${plan.exported} as Preview }`
@@ -77,7 +78,7 @@ export function emitFrame(plan: FramePlan, options: { name: string; frameFile: s
     lines.push(item.name === 'default' ? `import ${item.local} from ${JSON.stringify(item.from)}` : `import { ${item.name === item.local ? item.name : item.name + ' as ' + item.local} } from ${JSON.stringify(item.from)}`)
   }
   lines.push('', '// React is the global type namespace from @types/react; no runtime import is needed.', 'type Props = React.ComponentProps<typeof Preview>', '')
-  lines.push('export const meta = ' + JSON.stringify({ name: options.name, category: 'Auto', variants: plan.axes }))
+  lines.push('export const meta = ' + JSON.stringify({ name: options.name, category: 'Auto', variants: plan.axes, ...(plan.route ? { route: plan.route } : {}) }))
   lines.push('', '/** Scenario per state: props with provenance, contexts, network expectations, steps and assertions. See atelier/generated/init.json. */')
   lines.push('export const scenarios = {')
   plan.scenarios.forEach(planned => lines.push(`  ${JSON.stringify(planned.scenario.key)}: ${JSON.stringify(planned.scenario)},`))
@@ -134,10 +135,11 @@ export function typecheckGenerated(root: string, files: Map<string, string>): { 
   }))
   const directoryExists = host.directoryExists?.bind(host)
   host.directoryExists = dir => directories.has(path.resolve(dir)) || (directoryExists ? directoryExists(dir) : ts.sys.directoryExists(dir))
-  const getSourceFile = host.getSourceFile.bind(host)
-  host.getSourceFile = (file, version, onError, create) => {
+  host.getSourceFile = (file, version) => {
     const text = overlay.get(path.resolve(file))
-    return text !== undefined ? ts.createSourceFile(file, text, version, true, ts.ScriptKind.TSX) : getSourceFile(file, version, onError, create)
+    if (text !== undefined) return ts.createSourceFile(file, text, version, true, ts.ScriptKind.TSX)
+    const source = read(file)
+    return source === undefined ? undefined : sharedSourceFile(options, file, source, version)
   }
   const ambient = parsed.fileNames.filter(file => file.endsWith('.d.ts'))
   const program = ts.createProgram([...overlay.keys(), ...ambient], options, host)

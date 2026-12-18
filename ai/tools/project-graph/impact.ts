@@ -1,11 +1,14 @@
 import type { ProjectGraph, ScanReport } from './types'
 import { hash } from './source'
 import { walkGraph } from './scan'
+import { GraphIndex } from './graph-index'
 
 const isConfig = (file: string) => /(?:^|\/)tsconfig[^/]*\.json$/.test(file) || /^(?:atelier\.config\.[jt]s|vite\.atelier\.config\.[jt]s|package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file)
 
-/** Dependencies are deliberately broader than feature membership, including types and mocks. */
-export function dependencyFingerprint(graph: ProjectGraph, start: string): string {
+const configFiles = new WeakMap<Record<string, string>, string[]>()
+
+/** Files a node depends on at runtime or by type (walk over every edge kind). */
+export function dependencyFiles(graph: ProjectGraph, start: string): Set<string> {
   const roots = [start]
   if (start.startsWith('frame:')) {
     // Evidence depends on the renderer and instrumenter as well as the fixture.
@@ -13,9 +16,20 @@ export function dependencyFingerprint(graph: ProjectGraph, start: string): strin
       if (graph.files[file]) roots.push(`file:${file}`)
     }
   }
-  const visited = walkGraph(graph, roots)
-  const fileNames = new Set(graph.nodes.filter(n => visited.has(n.id)).map(n => n.file))
-  for (const file of Object.keys(graph.files)) if (isConfig(file)) fileNames.add(file)
+  const { byId } = GraphIndex.nodes(graph.nodes)
+  const files = new Set<string>()
+  for (const id of walkGraph(graph, roots).keys()) {
+    const node = byId.get(id)
+    if (node) files.add(node.file)
+  }
+  return files
+}
+
+/** Dependencies are deliberately broader than feature membership, including types and mocks. */
+export function dependencyFingerprint(graph: ProjectGraph, start: string, files = dependencyFiles(graph, start)): string {
+  let config = configFiles.get(graph.files)
+  if (!config) configFiles.set(graph.files, config = Object.keys(graph.files).filter(isConfig))
+  const fileNames = new Set([...files, ...config])
   return hash(JSON.stringify({ version: graph.extractorVersion, files: [...fileNames].sort().map(file => [file, graph.files[file]]) }))
 }
 

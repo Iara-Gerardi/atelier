@@ -1,5 +1,4 @@
 export {
-  DEFAULT_MODEL,
   generateFrameInputSchema,
   type GenerateFrameInput,
   type GenerateFrameResult,

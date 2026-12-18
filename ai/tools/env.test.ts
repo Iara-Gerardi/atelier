@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { loadProjectEnvKeys, readProjectEnv } from './env'
+import { readProjectEnv } from './env'
 import { ensureApiKeyPresent, resolveAiConfig } from './provider'
 
 const roots: string[] = []
@@ -32,15 +32,13 @@ describe('project env loading (C1: no @next/env)', () => {
     expect(readProjectEnv(root, ['ATELIER_TEST_A', 'ATELIER_TEST_B', 'MISSING'])).toEqual({ ATELIER_TEST_A: 'from-local', ATELIER_TEST_B: 'from-dev-local' })
   })
 
-  it('lets process.env win and never copies unrelated variables', () => {
+  it('lets process.env win and never copies anything into the process environment', () => {
     vi.stubEnv('ATELIER_TEST_A', 'from-shell')
     vi.stubEnv('DATABASE_URL', undefined as unknown as string)
     const root = project({ '.env.local': 'ATELIER_TEST_A=from-file\nATELIER_TEST_C=c\nDATABASE_URL=secret\n' })
-    loadProjectEnvKeys(root, ['ATELIER_TEST_A', 'ATELIER_TEST_C'])
-    expect(process.env.ATELIER_TEST_A).toBe('from-shell')
-    expect(process.env.ATELIER_TEST_C).toBe('c')
+    expect(readProjectEnv(root, ['ATELIER_TEST_A', 'ATELIER_TEST_C'])).toEqual({ ATELIER_TEST_A: 'from-shell', ATELIER_TEST_C: 'c' })
+    expect(process.env.ATELIER_TEST_C).toBeUndefined()
     expect(process.env.DATABASE_URL).toBeUndefined()
-    delete process.env.ATELIER_TEST_C
   })
 
   it('resolves the provider key from .env.local without crashing', () => {
@@ -51,6 +49,6 @@ describe('project env loading (C1: no @next/env)', () => {
     const config = { provider: 'anthropic', model: 'm', apiKeyEnv: 'ANTHROPIC_API_KEY' }
     expect(() => ensureApiKeyPresent(config, root)).not.toThrow()
     expect(resolveAiConfig(root).provider).toBe('gateway')
-    delete process.env.ANTHROPIC_API_KEY
+    expect(process.env.ANTHROPIC_API_KEY).toBeUndefined()
   })
 })
