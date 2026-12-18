@@ -95,7 +95,7 @@ Three agents automate frames, scenes and feature contracts for a newly prompted 
 | `scene-creator` (`.github/agents/scene-creator.agent.md`) | existing frames need wiring into a multi-screen flow | `.atelier/scenes/<Name>.scene.tsx` |
 | `feature-builder` (`.github/agents/feature-builder.agent.md`) | a whole feature was added/changed | frames → scene → feature contract, by delegation |
 
-**AI provider is configurable and not assumed.** Run `npm run atelier:setup` once to pick a provider/model/key (written to `.atelier/ai.config.json`); the Vercel AI Gateway is the universal default. `npm run gen-frame` and `npm run gen-scene` honor it, and both fall back to a deterministic template if the key is missing or the model is inaccessible. Never hardcode a provider or model in agent files.
+**AI provider is configurable and not assumed.** Run `npm run atelier:setup` once to pick a provider/model/key (written to `.atelier/ai.config.json`); the Vercel AI Gateway is the universal default. Nothing calls a model until it exists (or `init --ai` is passed). `atelier gen-frame <file>` needs no model: it runs the `init` pipeline for one file. `atelier gen-scene` asks the configured model and fails with a reason when there is none; flows observed in routes come from `atelier init`. Never hardcode a provider or model in agent files.
 
 **Host portability.** The agent files in `.github/agents/` use Copilot's format. Every other host follows the same workflows through this file, the skills in `.agents/skills/` and the MCP server; see `docs/portability.md`.
 

@@ -1,8 +1,3 @@
-export function makeVariantGeneric(variants: string[]): string {
-  if (variants.length === 0) return ''
-  const union = variants.map((value) => `'${value}'`).join(' | ')
-  return `<${union}>`
-}
 
 export function unwrapFence(text: string): string {
   const trimmed = text.trim()

@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { generateFrameTool } from './generate-frame'
 import { generateSceneTool } from './generate-scene'
-import { generateStateManifestTool } from './generate-states'
 import { generateAtelierText } from './provider'
 
 export const generateTextTool = {
@@ -15,4 +14,4 @@ export const generateTextTool = {
     generateAtelierText({ prompt, model }),
 }
 
-export { generateFrameTool, generateSceneTool, generateStateManifestTool }
+export { generateFrameTool, generateSceneTool }

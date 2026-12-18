@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { atelierDir } from '../ai/tools/layout'
 import path from 'node:path'
+import { DEFAULT_MODELS } from '../ai/tools/provider'
 
 interface SetupArgs {
   provider?: string
@@ -19,11 +20,11 @@ interface ProviderDefaults {
 }
 
 const PROVIDER_DEFAULTS: Record<string, ProviderDefaults> = {
-  gateway: { model: 'openai/gpt-5.5', apiKeyEnv: 'AI_GATEWAY_API_KEY', pkg: null },
-  openai: { model: 'gpt-5.5', apiKeyEnv: 'OPENAI_API_KEY', pkg: '@ai-sdk/openai' },
-  anthropic: { model: 'claude-3-7-sonnet', apiKeyEnv: 'ANTHROPIC_API_KEY', pkg: '@ai-sdk/anthropic' },
+  gateway: { model: DEFAULT_MODELS.gateway, apiKeyEnv: 'AI_GATEWAY_API_KEY', pkg: null },
+  openai: { model: DEFAULT_MODELS.openai, apiKeyEnv: 'OPENAI_API_KEY', pkg: '@ai-sdk/openai' },
+  anthropic: { model: DEFAULT_MODELS.anthropic, apiKeyEnv: 'ANTHROPIC_API_KEY', pkg: '@ai-sdk/anthropic' },
   google: {
-    model: 'gemini-2.0-flash',
+    model: DEFAULT_MODELS.google,
     apiKeyEnv: 'GOOGLE_GENERATIVE_AI_API_KEY',
     pkg: '@ai-sdk/google',
   },
@@ -52,7 +53,7 @@ function usage(): string {
     '',
     'Examples:',
     '  npx atelier setup --provider gateway',
-    '  npx atelier setup --provider anthropic --model claude-3-7-sonnet',
+    '  npx atelier setup --provider anthropic --model claude-sonnet-4-5',
   ].join('\n')
 }
 
@@ -102,7 +103,7 @@ async function main(): Promise<void> {
   } else {
     console.log(`  2. Install the AI SDK: npm install -D ai`)
   }
-  console.log(`  3. Run model-assisted discovery: npx atelier init, or generate: npx atelier gen-frame --src <file>`)
+  console.log(`  3. Run model-assisted discovery: npx atelier init (this file is your consent to send discovery evidence to the model)`)
 }
 
 main().catch((error) => {

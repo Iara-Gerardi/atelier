@@ -1,6 +1,5 @@
 import { atelierDir } from '../layout'
 import path from 'node:path'
-import { toPosix } from '../frame-generator/paths'
 
 function ensureInside(parentDir: string, candidatePath: string, label: string): void {
   const relative = path.relative(parentDir, candidatePath)
@@ -27,4 +26,6 @@ export function resolveSceneOutputPath(
   return resolved
 }
 
-export { toPosix }
+export function toPosix(value: string): string {
+  return value.replaceAll('\\', '/')
+}

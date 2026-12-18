@@ -3,8 +3,7 @@ import path from 'node:path'
 import { readdir } from 'node:fs/promises'
 import { z } from 'zod'
 import type { Finding, ProjectGraph } from './types'
-import { dependencyFingerprint } from './impact'
-import { walkGraph } from './scan'
+import { dependencyFiles, dependencyFingerprint } from './impact'
 import { readJson } from './run'
 
 export const coverageStepSchema = z.discriminatedUnion('action', [
@@ -62,8 +61,16 @@ export async function readCoverage(root: string): Promise<CoverageReceipt[]> {
 export async function coverageFindings(root: string, graph: ProjectGraph): Promise<Finding[]> {
   const receipts = await readCoverage(root)
   const findings: Finding[] = []
+  const branchesByFile = new Map<string, ProjectGraph['branches']>()
+  for (const branch of graph.branches) {
+    const list = branchesByFile.get(branch.file)
+    if (list) list.push(branch)
+    else branchesByFile.set(branch.file, [branch])
+  }
   for (const frame of graph.frames) {
-    const fingerprint = dependencyFingerprint(graph, frame.id)
+    // One walk per frame serves both the fingerprint and the branch inventory.
+    const files = dependencyFiles(graph, frame.id)
+    const fingerprint = dependencyFingerprint(graph, frame.id, files)
     const executions = receipts.filter(run => run.frameId === frame.id)
     const current = executions.filter(run => run.fingerprint === fingerprint)
     const successful = current.filter(run => run.status !== 'failed')
@@ -73,9 +80,7 @@ export async function coverageFindings(root: string, graph: ProjectGraph): Promi
     if (missing.length) findings.push({ code: 'unexecuted-states', file: frame.file, severity: 'info', message: `${frame.name}: no current execution for ${missing.join(', ')}. This does not prove unreachability.` })
     const unasserted = successful.filter(run => run.status !== 'asserted')
     if (unasserted.length) findings.push({ code: 'unasserted-renders', file: frame.file, severity: 'info', message: `${frame.name}: ${unasserted.length} execution(s) have branch evidence but no user-visible assertion.` })
-    const relevant = walkGraph(graph, [frame.id])
-    const files = new Set(graph.nodes.filter(node => relevant.has(node.id)).map(node => node.file))
-    const branches = graph.branches.filter(branch => files.has(branch.file))
+    const branches = [...files].sort().flatMap(file => branchesByFile.get(file) ?? [])
     const missingOutcomes = branches.flatMap(branch => branch.outcomes.filter(outcome => !successful.some(run => (run.hits[branch.id]?.[outcome] ?? 0) > 0)).map(outcome => `${branch.file}:${branch.line} ${branch.expression} → ${outcome}`))
     if (missingOutcomes.length) findings.push({ code: 'unobserved-render-branches', file: frame.file, severity: 'info', message: `${frame.name}: ${missingOutcomes.length} branch outcome(s) not observed: ${missingOutcomes.join('; ')}. Branch coverage is not exhaustive visual-state coverage.` })
     for (const axis of frame.variants) {
