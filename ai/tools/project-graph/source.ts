@@ -134,3 +134,30 @@ export function defaultValue(sf: ts.SourceFile): ts.Expression | undefined {
   return exp?.expression
 }
 export function readText(root: string, file: string): string { return readFileSync(path.join(root, file), 'utf8') }
+
+const parsed = new Map<string, Map<string, { text: string; sf: ts.SourceFile }>>()
+// Only for its public key function: the options that change how a file parses and binds.
+const registry = ts.createDocumentRegistry()
+
+/**
+ * Parse a file once per compiler-options set and reuse the SourceFile across
+ * programs (the init scan, the generated-preview type check and the final
+ * scan all read the same project and lib files). Programs share files only
+ * when the options that affect parsing and binding match (the same key the
+ * TypeScript language service uses for its document registry); a file
+ * whose text changed is re-parsed and replaces the previous entry.
+ */
+export function sharedSourceFile(options: ts.CompilerOptions, fileName: string, text: string, languageVersion: ts.ScriptTarget | ts.CreateSourceFileOptions, scriptKind?: ts.ScriptKind): ts.SourceFile {
+  const key = registry.getKeyForCompilationSettings(options) + JSON.stringify(languageVersion) + (scriptKind ?? '')
+  let files = parsed.get(key)
+  if (!files) {
+    // Keep a few option sets only; a long-running preview server rescans with the same options.
+    if (parsed.size >= 4) parsed.delete(parsed.keys().next().value!)
+    parsed.set(key, files = new Map())
+  }
+  const cached = files.get(fileName)
+  if (cached?.text === text) return cached.sf
+  const sf = ts.createSourceFile(fileName, text, languageVersion, true, scriptKind)
+  files.set(fileName, { text, sf })
+  return sf
+}

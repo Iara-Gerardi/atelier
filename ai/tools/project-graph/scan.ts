@@ -2,34 +2,38 @@ import ts from 'typescript'
 import path from 'node:path'
 import { readFeatures } from './catalog'
 import { analyzeBranches } from './branches'
-import { arrayValues, compare, defaultValue, fileId, frameId, hash, lineOf, namedValue, objectEntries, posix, property, readSources, sourceFingerprint, stateId, stringValue, symbolId } from './source'
+import { arrayValues, compare, defaultValue, fileId, frameId, hash, lineOf, namedValue, objectEntries, posix, property, readSources, sharedSourceFile, sourceFingerprint, stateId, stringValue, symbolId } from './source'
 import type { EntryPoint, Finding, FrameInfo, GraphEdge, GraphNode, ProjectGraph } from './types'
 import { readHostTsconfig } from '../tsconfig'
 import { unresolvedImportProblem } from './unresolved'
+import { GraphIndex, walkPath, type Walk } from './graph-index'
+
+export { walkPath, type Walk }
 
 export const EXTRACTOR_VERSION = '1'
 const runtimeEdges = new Set(['contains', 'renders', 'calls', 'uses', 'references', 'represents', 'entry'])
 
-export function walkGraph(graph: Pick<ProjectGraph, 'edges'>, initial: string[], options: { reverse?: boolean; kinds?: Set<string>; exclude?: Set<string> } = {}): Map<string, string[]> {
-  const adjacent = new Map<string, string[]>()
-  for (const edge of graph.edges) {
-    if (options.kinds && !options.kinds.has(edge.kind)) continue
-    const [from, to] = options.reverse ? [edge.to, edge.from] : [edge.from, edge.to]
-    adjacent.set(from, [...(adjacent.get(from) ?? []), to])
-  }
-  const paths = new Map<string, string[]>()
+/**
+ * Breadth-first walk from `initial` (sorted) over sorted neighbours, so the
+ * result is deterministic. Returns each reached id with its parent; use
+ * `walkPath` for the path to one id.
+ */
+export function walkGraph(graph: Pick<ProjectGraph, 'edges'>, initial: string[], options: { reverse?: boolean; kinds?: Set<string>; exclude?: Set<string> } = {}): Walk {
+  const index = GraphIndex.of(graph.edges)
+  const adjacent = options.reverse ? index.reverse : index.forward
+  const parents: Walk = new Map()
   const queue = [...initial].sort()
-  for (const id of queue) if (!options.exclude?.has(id)) paths.set(id, [id])
-  for (let index = 0; index < queue.length; index++) {
-    const from = queue[index]
-    if (!paths.has(from)) continue
-    for (const to of (adjacent.get(from) ?? []).sort()) {
-      if (paths.has(to) || options.exclude?.has(to)) continue
-      paths.set(to, [...paths.get(from)!, to])
+  for (const id of queue) if (!options.exclude?.has(id) && !parents.has(id)) parents.set(id, null)
+  for (let position = 0; position < queue.length; position++) {
+    const from = queue[position]
+    if (!parents.has(from)) continue
+    for (const { id: to, kind } of adjacent.get(from) ?? []) {
+      if (parents.has(to) || options.exclude?.has(to) || (options.kinds && !options.kinds.has(kind))) continue
+      parents.set(to, from)
       queue.push(to)
     }
   }
-  return paths
+  return parents
 }
 
 export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspect?: (sf: ts.SourceFile, checker: ts.TypeChecker, file: string) => void): ProjectGraph {
@@ -43,8 +47,8 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
   const addNode = (node: GraphNode) => nodes.set(node.id, node)
   const addEdge = (from: string, to: string, kind: GraphEdge['kind'], file: string, line = 1) => {
     if (from === to) return
-    const edge = { from, to, kind, file, line }
-    edges.set(JSON.stringify(edge), edge)
+    const key = from + '\0' + to + '\0' + kind + '\0' + file + '\0' + line
+    if (!edges.has(key)) edges.set(key, { from, to, kind, file, line })
   }
   const warn = (code: string, file: string, message: string, severity: Finding['severity'] = 'warning') => findings.push({ code, file, message, severity })
   for (const [file, digest] of Object.entries(files)) addNode({ id: fileId(file), kind: 'file', file, name: file, hash: digest })
@@ -62,7 +66,7 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
   host.fileExists = file => snapshot.has(path.resolve(file)) || diskExists(file)
   host.getSourceFile = (file, languageVersion) => {
     const source = host.readFile(file)
-    return source === undefined ? undefined : ts.createSourceFile(file, source, languageVersion, true)
+    return source === undefined ? undefined : sharedSourceFile(options, file, source, languageVersion)
   }
   const program = ts.createProgram(sourcePaths.map(file => path.join(root, file)), options, host)
   const checker = program.getTypeChecker()
@@ -294,6 +298,18 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
   }
   const usages: ProjectGraph['usages'] = []
   const classified = new Set<string>()
+  const edgeList = { edges: [...edges.values()] }
+  let byFile: Map<string, GraphNode[]> | undefined
+  const nodesByFile = () => {
+    if (byFile) return byFile
+    byFile = new Map()
+    for (const node of nodes.values()) {
+      const list = byFile.get(node.file)
+      if (list) list.push(node)
+      else byFile.set(node.file, [node])
+    }
+    return byFile
+  }
   for (const feature of catalog.features) {
     const relativePath = 'features/' + feature.slug + '/index.md'
     const file = [relativePath, 'atelier/' + relativePath, 'src/atelier/' + relativePath].find(entry => files[entry])!
@@ -311,22 +327,22 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
       if (!id) warn('invalid-feature-exclusion', file, `Missing exclusion ${entry.file}.`, 'error')
       else {
         excluded.add(id)
-        if (!entry.symbol) for (const node of nodes.values()) if (node.file === entry.file) excluded.add(node.id)
+        if (!entry.symbol) for (const node of nodesByFile().get(entry.file) ?? []) excluded.add(node.id)
       }
     }
     for (const scene of feature.scenes ?? []) {
       if (!nodes.has(`scene:${scene}`)) warn('invalid-feature-scene', file, `Unknown scene ${scene}.`, 'error')
       else { starts.push(`scene:${scene}`); addEdge(fid, `scene:${scene}`, 'entry', file) }
     }
-    const reachable = walkGraph({ edges: [...edges.values()] }, starts, { kinds: runtimeEdges, exclude: excluded })
+    const reachable = walkGraph(edgeList, starts, { kinds: runtimeEdges, exclude: excluded })
     for (const id of reachable.keys()) classified.add(id)
     for (const frame of frames) {
       const represented = [frame.id, ...frame.components].find(id => reachable.has(id))
-      if (represented) usages.push({ feature: feature.slug, frame: frame.id, path: [fid, ...reachable.get(represented)!] })
+      if (represented) usages.push({ feature: feature.slug, frame: frame.id, path: [fid, ...walkPath(reachable, represented)] })
     }
   }
   for (const file of sourcePaths.filter(f => /^(?:src\/)?app\/(?:.*\/)?page\.[jt]sx?$/.test(f))) {
-    if (!classified.has(fileId(file)) && ![...nodes.values()].some(n => n.file === file && classified.has(n.id))) warn('unclassified-entry', file, 'Route has no declared feature entry. Extend the catalog; do not rediscover existing features.')
+    if (!classified.has(fileId(file)) && !(nodesByFile().get(file) ?? []).some(n => classified.has(n.id))) warn('unclassified-entry', file, 'Route has no declared feature entry. Extend the catalog; do not rediscover existing features.')
   }
   for (const frame of frames) if (!usages.some(u => u.frame === frame.id)) warn('unclassified-frame', frame.file, `${frame.name} has no path from a feature entry. Shared or preview-only frames may remain unclassified.`, 'info')
   const branches = Object.entries(sources).filter(([file]) => /^(?:src\/)?(?:components|app)\/.*\.[jt]sx$/.test(file)).flatMap(([file, source]) => analyzeBranches(source, file))
@@ -335,7 +351,9 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
     const owner = byName.get(`${branch.file}#${branch.owner.replace(/^module\./, '')}`) ?? fileId(branch.file)
     addEdge(owner, branch.id, 'contains', branch.file, branch.line)
   }
-  const sortedEdges = [...edges.values()].sort((a, b) => compare(JSON.stringify(a), JSON.stringify(b)))
+  // Same order as sorting by JSON.stringify(edge), with each key computed once.
+  const sortedEdges = [...edges.values()].map(edge => [JSON.stringify(edge), edge] as const)
+    .sort((a, b) => compare(a[0], b[0])).map(([, edge]) => edge)
   return {
     schemaVersion: 1, extractorVersion: EXTRACTOR_VERSION,
     fingerprint: sourceFingerprint(sources, EXTRACTOR_VERSION), files,

@@ -1,18 +1,19 @@
 import { atelierDir } from '../layout'
 import path from 'node:path'
-import { loadProjectEnvKeys } from '../env'
+import { readProjectEnv } from '../env'
 import { z } from 'zod'
 import { extractStateCandidates } from '../state-manifest/extract'
 import { reviewStateCandidatesWithJev, DEFAULT_JEV_MODEL } from '../state-manifest/review'
 import { dependencyFingerprint } from './impact'
+import { GraphIndex } from './graph-index'
 import { fileId, hash, readText } from './source'
 import { readJson, writeJson } from './run'
 import type { Finding, ProjectGraph } from './types'
 
 export async function reviewJevQuestions(root: string, state: unknown, questions: Record<string, { type: 'noul'; instructions: string }>, model = DEFAULT_JEV_MODEL): Promise<Record<string, number>> {
   if (!Object.keys(questions).length) return {}
-  loadProjectEnvKeys(root, ['TYPESAFE_API_KEY', 'JEV_API'])
-  const apiKey = process.env.TYPESAFE_API_KEY ?? process.env.JEV_API
+  const env = readProjectEnv(root, ['TYPESAFE_API_KEY', 'JEV_API'])
+  const apiKey = env.TYPESAFE_API_KEY ?? env.JEV_API
   if (!apiKey) throw new Error('Jev review requires TYPESAFE_API_KEY or JEV_API in the project environment.')
   const response = await fetch('https://api.typesafe.ai/v1/systemone', {
     method: 'POST', signal: AbortSignal.timeout(60000),
@@ -30,7 +31,7 @@ export async function reviewJevQuestions(root: string, state: unknown, questions
 export async function reviewAffectedStates(root: string, graph: ProjectGraph, options: { write: boolean; model?: string }): Promise<Finding[]> {
   const model = options.model ?? DEFAULT_JEV_MODEL
   const findings: Finding[] = []
-  const sources = [...new Set(graph.frames.flatMap(frame => frame.components).map(id => graph.nodes.find(node => node.id === id)?.file).filter((file): file is string => Boolean(file)))].sort()
+  const sources = [...new Set(graph.frames.flatMap(frame => frame.components).map(id => GraphIndex.nodes(graph.nodes).byId.get(id)?.file).filter((file): file is string => Boolean(file)))].sort()
   for (const file of sources) {
     const source = readText(root, file)
     const candidates = extractStateCandidates(source, file)
