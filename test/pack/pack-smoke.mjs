@@ -153,7 +153,16 @@ async function smoke(name, opts) {
       const html = await fetch(`http://localhost:${port}/.atelier/index.html`).then(res => res.status, () => 0)
       check(`[${name}] empty workbench serves`, html === 200, `GET /.atelier/index.html -> ${html}`)
     }
-    checkOrPending(`[${name}] empty workbench shows \`npx atelier init\``, frameHost, 'R1 empty-state card in PreviewShell', false)
+    if (ready && frameHost) {
+      const require = createRequire(path.join(repo, 'package.json'))
+      const { chromium } = require('playwright')
+      const browser = await chromium.launch(chromiumPath ? { executablePath: chromiumPath } : {})
+      const page = await browser.newPage()
+      await page.goto(`http://localhost:${port}/.atelier/index.html`)
+      const card = await page.getByText('npx atelier init').first().waitFor({ timeout: 20_000 }).then(() => true, () => false)
+      check(`[${name}] empty workbench shows \`npx atelier init\``, card, (await page.locator('body').innerText()).slice(0, 300))
+      await browser.close()
+    } else checkOrPending(`[${name}] empty workbench shows \`npx atelier init\``, frameHost, 'R1 empty-state card in PreviewShell', false)
     await stopPreview(preview, port)
   }
 

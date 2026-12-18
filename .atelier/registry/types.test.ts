@@ -6,9 +6,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const TYPES = path.resolve(__dirname, 'types.ts').replace(/\\/g, '/').replace(/\.ts$/, '')
+const here = path.dirname(fileURLToPath(import.meta.url))
+const TYPES = path.resolve(here, 'types.ts').replace(/\\/g, '/').replace(/\.ts$/, '')
 
 function compile(files: Record<string, string>): string[] {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'atelier-types-'))
@@ -16,7 +18,7 @@ function compile(files: Record<string, string>): string[] {
   const program = ts.createProgram(Object.keys(files).map((name) => path.join(dir, name)), {
     strict: true, noEmit: true, jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022, skipLibCheck: true,
-    typeRoots: [path.resolve(__dirname, '../../node_modules/@types')],
+    typeRoots: [path.resolve(here, '../../node_modules/@types')],
   })
   return ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
 }

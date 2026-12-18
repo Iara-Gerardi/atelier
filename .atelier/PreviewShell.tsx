@@ -209,7 +209,29 @@ function ProblemList({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad: S
   )
 }
 
+/** C14: nothing to show yet. */
+function EmptyWorkbench({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad: SceneLoad }) {
+  return (
+    <main className="atelier-ui flex h-screen items-center justify-center bg-gray-50 p-8 font-sans text-sm text-gray-600">
+      <div data-atelier-empty-workbench="" className="max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+        <h1 className="text-base font-semibold text-gray-900">No frames yet</h1>
+        <p className="mt-2">
+          Run <code className="rounded bg-gray-100 px-1 py-0.5">npx atelier init</code> to discover your app and generate
+          frames, or add a <code className="rounded bg-gray-100 px-1 py-0.5">*.frame.tsx</code> file under{' '}
+          <code className="rounded bg-gray-100 px-1 py-0.5">atelier/frames/</code>. New files appear here automatically.
+        </p>
+        <div className="mt-4 bg-gray-900"><ProblemList manifest={manifest} sceneLoad={sceneLoad} /></div>
+      </div>
+    </main>
+  )
+}
+
 function Workbench({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad: SceneLoad }) {
+  if (!manifest.frames.length && !sceneLoad.scenes.length) return <EmptyWorkbench manifest={manifest} sceneLoad={sceneLoad} />
+  return <WorkbenchView manifest={manifest} sceneLoad={sceneLoad} />
+}
+
+function WorkbenchView({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad: SceneLoad }) {
   const frames = manifest.frames
   const scenes = sceneLoad.scenes
   const [selection, setSelection] = useState<Selection>(() => selectionFromUrl(location.search, frames, scenes))

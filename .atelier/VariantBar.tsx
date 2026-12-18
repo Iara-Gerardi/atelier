@@ -7,7 +7,9 @@ interface VariantBarProps {
   onChange: (next: VariantValues) => void
 }
 
-export default function VariantBar({ keys, values, onChange }: VariantBarProps) {
+export default function VariantBar({ keys: requested, values, onChange }: VariantBarProps) {
+  // Axes a frame or provider names but variants.ts does not declare are skipped (the sidebar lists them as problems).
+  const keys = requested.filter((key) => key in variantAxes)
   if (keys.length === 0) return null
 
   return (

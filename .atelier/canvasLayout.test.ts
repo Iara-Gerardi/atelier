@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { FrameInfo } from './runtime/protocol'
-vi.mock('./variants', () => import('./testing/variantsMock'))
+vi.mock('./variants', () => import('../test/helpers/variantsMock'))
 
 import { cellTaskKey, layoutCanvas, LAYOUT, variantRows } from './canvasLayout'
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SceneDef } from './registry/types'
-vi.mock('./variants', () => import('./testing/variantsMock'))
+vi.mock('./variants', () => import('../test/helpers/variantsMock'))
 
 import { gateVariantKeys, sceneVariantKeys } from './sceneVariants'
 
