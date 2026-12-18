@@ -77,7 +77,10 @@ export function installNavigation(options: {
       if (event.navigationType === 'reload') return options.reload()
       if (event.navigationType === 'traverse') return
       const url = new URL(event.destination.url)
-      const via: NavigationVia = event.formData ? 'form' : event.sourceElement ? 'anchor' : 'location'
+      const source = event.sourceElement
+      const fromForm = Boolean(event.formData) || source instanceof HTMLFormElement
+        || (source instanceof HTMLElement && !source.closest('a, area') && Boolean(source.closest('form')))
+      const via: NavigationVia = fromForm ? 'form' : source ? 'anchor' : 'location'
       options.report(displayHref(url), via)
     })
   }

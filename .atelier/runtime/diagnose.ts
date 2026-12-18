@@ -210,6 +210,8 @@ export function collectDomSignals(doc: Document): DomSignals {
     if (!visible) {
       for (const element of body.querySelectorAll('*')) {
         if (IGNORED_TAGS.has(element.tagName) || element.closest('[data-atelier-ignore]')) continue
+        // The frame document's own root container always has a box; only its content counts.
+        if (element.id === 'root' && element.parentElement === body) continue
         const rect = element.getBoundingClientRect()
         if (!rect.width || !rect.height) continue
         const style = view.getComputedStyle(element)

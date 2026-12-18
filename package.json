@@ -71,7 +71,8 @@
     "atelier:catalog": "node --import tsx scripts/atelier-catalog.ts",
     "atelier:coverage": "node --import tsx scripts/atelier-coverage.ts",
     "test": "vitest run ai/tools .atelier",
-    "test:graph": "vitest run ai/tools/project-graph"
+    "test:graph": "vitest run ai/tools/project-graph",
+    "test:e2e": "node --import tsx --test --test-concurrency=1 --test-reporter=spec test/e2e/*.e2e.mts"
   },
   "dependencies": {
     "@ai-sdk/devtools": "^1.0.40",

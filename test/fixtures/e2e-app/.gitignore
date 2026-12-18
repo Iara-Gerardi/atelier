@@ -1,0 +1,4 @@
+# Vite writes nothing here (cacheDir is in the OS temp dir); keep generated output out of git.
+/atelier/generated/
+/atelier/coverage/
+/atelier/tsconfig.json

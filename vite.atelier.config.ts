@@ -110,6 +110,9 @@ function nextFontsPlugin(): Plugin {
 function workbenchPlugin(installed: boolean, globalCss: string | null): Plugin {
   return {
     name: 'atelier-workbench',
+    // Must run before Vite's resolver, or `./variants` resolves to the
+    // workbench's empty fallback instead of the project's registry.
+    enforce: 'pre',
     resolveId(id, importer) {
       if (id === './variants' && importer?.startsWith(normalizePath(WORKBENCH_DIR))) {
         const registry = readPath(process.cwd(), 'variants.ts')

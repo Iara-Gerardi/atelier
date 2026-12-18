@@ -1,0 +1,3 @@
+/* Deliberately hostile host stylesheet: must never restyle the workbench shell. */
+button { padding: 40px; }
+body { background: rgb(250, 240, 230); }
