@@ -1,4 +1,3 @@
-import { legacyFixtures } from './ai/tools/project-init/preview-plugin'
 import { defineConfig, loadConfigFromFile, loadEnv, normalizePath, searchForWorkspaceRoot } from 'vite'
 import { atelierDir, readPath } from './ai/tools/layout'
 import ts from 'typescript'
@@ -179,7 +178,7 @@ export default defineConfig(async (env) => {
     root,
     plugins: [
       atelier.nextShims && nextFontsPlugin(),
-      legacyFixtures(root), renderCoveragePlugin(root), scanOnChangePlugin(root, atelier.scanOnChange), react(),
+      renderCoveragePlugin(root), scanOnChangePlugin(root, atelier.scanOnChange), react(),
       tsconfigSyncPlugin(atelier), workbenchPlugin(installed, atelier.globalCss),
     ],
     css: {
