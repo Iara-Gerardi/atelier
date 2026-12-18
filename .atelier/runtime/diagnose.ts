@@ -24,6 +24,7 @@ export type OutcomeKind =
   | 'network-blocked'
   | 'request-storm'
   | 'broken-media'
+  | 'scenario-failed'
   | 'timeout'
   | 'unresponsive'
 
@@ -59,14 +60,39 @@ export interface OutcomeSignals {
     blocked: string[]
     /** `METHOD url` keys the storm guard or the request cap stopped. */
     storms: string[]
-    /** Mocked requests that have not settled yet (delayed or pending mocks). */
+    /** Mocked requests that will settle (delayed responses). */
     inFlight: number
+    /** Requests a `pending: true` mock holds forever on purpose (loading states). */
+    held?: number
   }
+  /**
+   * Work the document is still doing besides network and Suspense: images
+   * decoding, fonts loading, an explicit `ready` signal not met yet, scenario
+   * steps running. While non-empty the frame is waiting, not settled.
+   */
+  pending?: string[]
+  /** Result of the state's scenario (steps and checks), when it has one. */
+  scenario?: ScenarioSignal
   /** Hrefs of navigations the frame attempted (all of them are kept inside the workbench). */
   navigations: string[]
   dom: DomSignals | null
   /** The DOM has been quiet and nothing is in flight. */
   quiet: boolean
+}
+
+export interface ScenarioCheck {
+  label: string
+  ok: boolean
+  /** Not evaluated in a single document (e.g. `differs`). */
+  skipped?: boolean
+  detail?: string
+}
+
+export interface ScenarioSignal {
+  status: 'running' | 'passed' | 'failed'
+  checks: ScenarioCheck[]
+  /** A passing check expects an alert: `role=alert` output is the intended state, not an app error. */
+  expectsAlert: boolean
 }
 
 export const REDIRECT_DIGEST = 'ATELIER_REDIRECT'
@@ -93,6 +119,7 @@ export const KIND_LABELS: Record<OutcomeKind, string> = {
   'network-blocked': 'Network blocked',
   'request-storm': 'Request storm',
   'broken-media': 'Broken media',
+  'scenario-failed': 'Scenario check failed',
   timeout: 'Timed out',
   unresponsive: 'Unresponsive',
 }
@@ -110,6 +137,8 @@ const HINTS: Partial<Record<OutcomeKind, string>> = {
     'An image or video failed to load. Use a URL served by the preview (public/) or a data URL in the frame fixtures.',
   'render-error':
     'If the component calls a server action or hook, add a mock under atelier/mocks/ with the same exports.',
+  'scenario-failed':
+    'A step or check of the state\'s scenario failed: the element it looks for is missing or the expected text is not shown. Check the props, context and network responses of the state, or update the scenario.',
   empty:
     'Nothing is visible. This can be an intentionally closed state, a provider without UI, or missing input data.',
 }
@@ -141,6 +170,12 @@ export function classifyOutcome(signals: OutcomeSignals): Diagnosis {
   for (const href of signals.navigations) evidence.push(`navigation blocked: ${href}`)
   for (const text of signals.dom?.alerts ?? []) evidence.push(`alert: ${text}`)
   for (const src of signals.dom?.brokenMedia ?? []) evidence.push(`broken media: ${src}`)
+  for (const check of signals.scenario?.checks ?? []) {
+    if (!check.skipped) evidence.push(`scenario ${check.ok ? 'passed' : 'failed'}: ${check.label}${check.detail ? ` (${check.detail})` : ''}`)
+  }
+  for (const reason of signals.pending ?? []) evidence.push(`pending: ${reason}`)
+  const held = signals.network.held ?? 0
+  if (held) evidence.push(`${held} request(s) held by a pending mock`)
   const settled = signals.quiet
 
   for (const { error } of signals.errors) {
@@ -173,17 +208,29 @@ export function classifyOutcome(signals: OutcomeSignals): Diagnosis {
   }
   const lateErrors = signals.errors.filter(entry => entry.source === 'window' || entry.source === 'rejection')
   if (lateErrors.length) return result('render-error', `Uncaught: ${lateErrors[0].error.message}`, evidence, settled)
+  const scenario = signals.scenario
+  if (scenario?.status === 'failed') {
+    const failed = scenario.checks.filter(check => !check.ok && !check.skipped)
+    const first = failed[0]
+    return result('scenario-failed', first ? `${first.label}${first.detail ? `: ${first.detail}` : ''}${more(failed.map(check => check.label))}` : 'A scenario step failed', evidence, settled)
+  }
   if (signals.navigations.length) {
     return result('navigation-blocked', `Navigation to ${signals.navigations.at(-1)} kept in the workbench`, evidence, settled)
   }
   const dom = signals.dom
   if (!dom) return result('booting', 'Rendering…', evidence, false)
-  if (dom.alerts.length) return result('app-error', dom.alerts[0], evidence, settled)
+  const alertExpected = scenario?.status === 'passed' && scenario.expectsAlert
+  if (dom.alerts.length && !alertExpected) return result('app-error', dom.alerts[0], evidence, settled)
   if (dom.brokenMedia.length) return result('broken-media', `Failed to load ${dom.brokenMedia[0]}${more(dom.brokenMedia)}`, evidence, settled)
-  if (dom.suspended || signals.network.inFlight > 0) {
-    const what = dom.suspended ? 'Suspense fallback is showing' : `${signals.network.inFlight} mocked request(s) in flight`
+  const pending = signals.pending ?? []
+  if (dom.suspended || signals.network.inFlight > 0 || pending.length || scenario?.status === 'running') {
+    const what = dom.suspended ? 'Suspense fallback is showing'
+      : signals.network.inFlight > 0 ? `${signals.network.inFlight} mocked request(s) in flight`
+        : scenario?.status === 'running' ? 'Running scenario steps' : pending[0]
     return result('waiting', what, evidence, false)
   }
+  // A `pending: true` mock is the author's loading state: waiting on purpose, and final.
+  if (held) return result('waiting', `${held} request(s) held pending by a mock (loading state)`, evidence, settled)
   if (!dom.visible) return result('empty', KIND_LABELS.empty, evidence, settled)
   return result('ready', KIND_LABELS.ready, evidence, settled)
 }

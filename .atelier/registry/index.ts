@@ -1,6 +1,6 @@
 /**
- * Eager registry of every frame and scene. Used by the overview stage
- * document and by the dev server's `/api/registry` endpoint (SSR). The shell
+ * Eager registry of every frame and scene, for the dev server's
+ * `/api/registry` endpoint (SSR, read by the MCP server). The shell
  * must not import it: it evaluates every project module. The shell reads the
  * frame manifest (`registry/manifest.ts`) and `registry/scenes.ts` instead.
  */

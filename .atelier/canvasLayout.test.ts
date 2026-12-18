@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { FrameInfo } from './runtime/protocol'
 vi.mock('./variants', () => import('../test/helpers/variantsMock'))
 
-import { cellTaskKey, layoutCanvas, LAYOUT, variantRows } from './canvasLayout'
+import { cellBox, cellTaskKey, layoutCanvas, LAYOUT, variantRows } from './canvasLayout'
 
 const frame = (name: string, category: string, states: string[], axes: string[] = []): FrameInfo => ({
   name, category, tags: [], variants: axes, axes, file: `${name}.frame.tsx`,
@@ -14,36 +14,35 @@ const badge = frame('Badge', 'UI', ['default'])
 
 describe('frames canvas layout', () => {
   it('puts every state of a frame in one set, one column per state', () => {
-    const layout = layoutCanvas([button], () => ({ width: 100, height: 40 }))
+    const layout = layoutCanvas([button])
     const [set] = layout.sets
     expect(set.columns.map((c) => c.stateKey)).toEqual(['primary', 'secondary', 'disabled'])
     expect(set.cells).toHaveLength(3)
     expect(new Set(set.cells.map((c) => c.y)).size).toBe(1)
-    expect(set.columns[1].x - set.columns[0].x).toBe(100 + LAYOUT.cellGap)
+    expect(set.columns[1].x - set.columns[0].x).toBe(LAYOUT.cell.width + LAYOUT.cellGap)
   })
 
   it('adds one row per value of each variant axis the frame opts into', () => {
     const { rows } = variantRows(form)
     expect(rows.length).toBeGreaterThan(1)
-    const [set] = layoutCanvas([form], () => ({ width: 200, height: 80 })).sets
+    const [set] = layoutCanvas([form]).sets
     expect(set.rows).toHaveLength(rows.length)
     expect(set.cells).toHaveLength(rows.length * 2)
     expect(set.rowAxisLabel).toBe('Auth')
     expect(set.cells[0].taskKey).toBe(cellTaskKey(form, 'idle', rows[0]))
   })
 
-  it('sizes columns and rows by their largest cell', () => {
-    const sizes: Record<string, { width: number; height: number }> = {
-      [cellTaskKey(button, 'primary', {})]: { width: 300, height: 50 },
-      [cellTaskKey(button, 'secondary', {})]: { width: 80, height: 120 },
-    }
-    const [set] = layoutCanvas([button], (key) => sizes[key] ?? { width: 10, height: 10 }).sets
-    expect(set.columns[0].width).toBe(300)
-    expect(set.rows[0].height).toBe(120)
+  it('gives every cell a fixed box from the frame viewport, independent of captures (A12)', () => {
+    const [set] = layoutCanvas([button]).sets
+    expect(set.columns[1].x - set.columns[0].x).toBe(LAYOUT.cell.width + LAYOUT.cellGap)
+    expect(set.cells.every((cell) => cell.width === LAYOUT.cell.width && cell.height === LAYOUT.cell.height)).toBe(true)
+    expect(cellBox({ viewport: 'mobile' })).toEqual({ width: 180, height: 390 })
+    expect(cellBox({ viewport: { width: 1280, height: 800 } })).toEqual({ width: 320, height: 200 })
+    expect(cellBox({ viewport: 'auto' })).toEqual(LAYOUT.cell)
   })
 
   it('groups sets into sections by category and keeps everything from overlapping', () => {
-    const layout = layoutCanvas([button, form, badge], () => ({ width: 120, height: 60 }))
+    const layout = layoutCanvas([button, form, badge])
     expect(layout.sections.map((s) => s.category)).toEqual(['UI', 'Forms'])
     const [b, badgeSet] = ['Button', 'Badge'].map((n) => layout.sets.find((s) => s.entry.name === n)!)
     expect(badgeSet.y).toBe(b.y)
@@ -61,7 +60,7 @@ describe('frames canvas layout', () => {
 
   it('spreads many sections into a landscape canvas instead of one tall column', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({ ...button, name: `B${i}`, category: `C${i}` }))
-    const layout = layoutCanvas(many, () => ({ width: 120, height: 60 }))
+    const layout = layoutCanvas(many)
     expect(layout.width).toBeGreaterThan(layout.height)
   })
 })

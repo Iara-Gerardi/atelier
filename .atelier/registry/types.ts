@@ -137,9 +137,58 @@ export type ViewportPreset = 'auto' | 'mobile' | 'tablet' | 'desktop'
 /** `auto` fills the canvas; presets are 390×844, 768×1024 and 1280×800. */
 export type FrameViewport = ViewportPreset | { width: number; height: number }
 
+// ---------------------------------------------------------------------------
+// State scenarios: interaction steps and checks run by the frame runtime (I1)
+// ---------------------------------------------------------------------------
+
+/** How a user finds an element: by ARIA role and accessible name, or by visible text. */
+export type ScenarioLocator = { role: string; name?: string } | { text: string }
+
+export interface ScenarioStep {
+  action: 'click'
+  target: ScenarioLocator
+}
+
+export type ScenarioAssertion =
+  /** Mounted without a render error (the output may be empty). */
+  | { assert: 'mounts' }
+  /** Shows visible content. */
+  | { assert: 'visible' }
+  /** The document's visible text contains `text`. */
+  | { assert: 'text'; text: string }
+  /** An element with this role (and accessible name) is present. */
+  | { assert: 'role'; role: string; name?: string }
+  /** The target exists and is not disabled. */
+  | { assert: 'enabled'; target: ScenarioLocator }
+  /** Renders differently from another state. Recorded, not checked in the frame document. */
+  | { assert: 'differs'; from: string }
+
+/**
+ * Steps that reach a state and checks that prove it rendered. The frame
+ * runtime runs `steps` after the first render settles, then evaluates
+ * `assert`; a failed step or check makes the outcome `scenario-failed` in the
+ * live frame, the overview thumbnail and coverage receipts. Generated frames
+ * (`atelier init`) carry the full scenario (props, provenance, evidence);
+ * only `steps` and `assert` are read at runtime. Network responses belong in
+ * the state's `network`.
+ */
+export interface StateScenario {
+  steps?: readonly ScenarioStep[]
+  assert?: readonly ScenarioAssertion[]
+}
+
 export interface ComponentState<TKeys extends VariantKey = never> {
   render: (ctx: RenderContext<TKeys>) => ReactNode
   description?: string
+  /** Interaction steps and checks run after the first render (see {@link StateScenario}). */
+  scenario?: StateScenario
+  /**
+   * Explicit readiness for the overview and coverage: a CSS selector that must
+   * match, or a predicate over the frame document. Until it holds the frame
+   * counts as waiting. Default: the DOM is quiet, no mocked request is in
+   * flight, images are decoded and fonts are loaded.
+   */
+  ready?: string | ((document: Document) => boolean)
   /** Responses for this state; checked before the frame's and the project's mocks. */
   network?: readonly NetworkMock[]
   /** Initial `localStorage` / `sessionStorage` content of this state's document. */

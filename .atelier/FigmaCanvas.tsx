@@ -42,6 +42,8 @@ interface FigmaCanvasProps {
   loadingLabel?: string
   canvasRef?: Ref<FigmaCanvasHandle>
   onBackgroundClick?: () => void
+  /** The part of the content currently in view (content coordinates), reported after the camera rests. */
+  onVisibleRectChange?: (rect: CanvasRect) => void
   children: ReactNode
 }
 
@@ -61,6 +63,7 @@ export default function FigmaCanvas({
   loadingLabel,
   canvasRef,
   onBackgroundClick,
+  onVisibleRectChange,
   children,
 }: FigmaCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -147,6 +150,23 @@ export default function FigmaCanvas({
     fittedKeyRef.current = fitKey
     setRevealed(true)
   }, [readyToFit, contentWidth, contentHeight, fitKey, fitAll, fitRetry])
+
+  const onVisibleRef = useRef(onVisibleRectChange)
+  onVisibleRef.current = onVisibleRectChange
+  useEffect(() => {
+    if (!revealed) return
+    const timer = window.setTimeout(() => {
+      const vp = viewportRef.current
+      if (!vp) return
+      onVisibleRef.current?.({
+        x: -camera.x / camera.zoom,
+        y: -camera.y / camera.zoom,
+        width: vp.clientWidth / camera.zoom,
+        height: vp.clientHeight / camera.zoom,
+      })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [camera, revealed])
 
   useEffect(() => {
     // A16: Space pans only when the pointer is over the canvas or the canvas

@@ -7,9 +7,9 @@
  * Only then does the document module load project code dynamically.
  *
  * Modes (query parameter of `/.atelier/index.html`):
- *   - `atelier-frame=<RenderRequest JSON>`: one live frame state.
+ *   - `atelier-frame=<RenderRequest JSON>`: one frame state, live or (with
+ *     `capture`) as an overview thumbnail.
  *   - `atelier-manifest`: loads every frame module and reports metadata.
- *   - `atelier-stage`: the overview snapshot stage.
  */
 import { connectBridge, onHostMessage, postToHost } from './bridge'
 import { SignalCollector } from './collector'
@@ -18,9 +18,10 @@ import { installNavigation } from './navigation'
 import { installNetwork, type NetworkRuntime } from './network'
 import { installRouteStore, resolveRoute } from './route'
 import { installStorage, type StorageRuntime } from './storage'
+import { installTimers } from './timers'
 import type { RenderRequest } from './protocol'
 
-export type DocumentMode = 'frame' | 'manifest' | 'stage'
+export type DocumentMode = 'frame' | 'manifest'
 
 export interface BootedDocument {
   mode: DocumentMode
@@ -34,7 +35,6 @@ export function documentMode(search: string): DocumentMode | null {
   const params = new URLSearchParams(search)
   if (params.has('atelier-frame')) return 'frame'
   if (params.has('atelier-manifest')) return 'manifest'
-  if (params.has('atelier-stage')) return 'stage'
   return null
 }
 
@@ -71,6 +71,7 @@ export function bootDocument(mode: DocumentMode): BootedDocument {
     blocked,
     reload: () => postToHost({ type: 'reset-request', reason: 'The frame document tried to reload itself.' }),
   })
+  installTimers({ onChange: () => collector.schedule() })
   installErrorCapture({
     record: (source, error) => collector.record(source, error),
     asyncComponent: (name) => collector.asyncComponent(name),

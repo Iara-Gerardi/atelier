@@ -153,8 +153,10 @@ export class NetworkGate {
 
 export interface NetworkRuntime {
   gate: NetworkGate
-  /** Mocked requests not settled yet. */
+  /** Mocked requests that will settle (delayed responses). */
   inFlight(): number
+  /** Requests held forever by a `pending: true` mock (intentional loading states). */
+  held(): number
 }
 
 function isViteInternal(url: URL, origin: string, accept?: string | null): boolean {
@@ -190,6 +192,8 @@ export function installNetwork(options: {
   const origin = location.origin
   const gate = new NetworkGate(origin)
   let inFlight = 0
+  let held = 0
+  const hold = () => { held++; options.onChange() }
   const track = <T>(promise: Promise<T>): Promise<T> => {
     inFlight++
     options.onChange()
@@ -226,9 +230,15 @@ export function installNetwork(options: {
     if (decision.type === 'blocked') return Promise.reject(new TypeError('Failed to fetch'))
     const mock = decision.mock
     const signal = init?.signal ?? request?.signal
+    if (mock.pending) {
+      if (signal?.aborted) return Promise.reject(abortError())
+      hold()
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => { held--; options.onChange(); reject(abortError()) }, { once: true })
+      })
+    }
     return track(new Promise<Response>((resolvePromise, reject) => {
       if (signal?.aborted) return reject(abortError())
-      if (mock.pending) return
       const timer = setTimeout(() => {
         if (mock.error === 'network') return reject(new TypeError('Failed to fetch'))
         if (mock.error === 'abort') return reject(abortError())
@@ -270,7 +280,7 @@ export function installNetwork(options: {
       return
     }
     const mock = decision.mock
-    if (mock.pending) { void track(new Promise(() => {})); return }
+    if (mock.pending) { hold(); return }
     void track(new Promise<void>(done => {
       info.timer = setTimeout(() => {
         const { body, headers, status } = mockBody(mock)
@@ -333,7 +343,7 @@ export function installNetwork(options: {
     }
   }
 
-  return { gate, inFlight: () => inFlight }
+  return { gate, inFlight: () => inFlight, held: () => held }
 }
 
 /**

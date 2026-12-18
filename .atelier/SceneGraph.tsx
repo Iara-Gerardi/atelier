@@ -1,10 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { SceneEntry, SceneNode, StateKey } from './registry/types'
 import type { FrameInfo } from './runtime/protocol'
 import FrozenThumb from './host/FrozenThumb'
 import type { VariantKey, VariantValues } from './variants'
-import FigmaCanvas from './FigmaCanvas'
-import { useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
+import FigmaCanvas, { type CanvasRect } from './FigmaCanvas'
+import { snapshotKey, useFrameVersions, useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
+import { cellBox } from './canvasLayout'
 
 interface SceneGraphProps {
   scene: SceneEntry
@@ -166,46 +167,19 @@ function buildGraph(
   return { screens: order, edges }
 }
 
-function visibleVariantsFor(
-  entry: FrameInfo | undefined,
-  variants: VariantValues,
-): Partial<VariantValues> {
-  const keys = (entry?.axes ?? []) as readonly VariantKey[]
-  return Object.fromEntries(keys.map((k) => [k, variants[k]])) as Partial<VariantValues>
-}
-
-function serializeVisibleVariants(
-  entry: FrameInfo | undefined,
-  variants: VariantValues,
-): string {
-  const keys = (entry?.axes ?? []) as readonly VariantKey[]
-  return keys.map((k) => `${k}=${variants[k]}`).join(',')
+/** Artboard size of a screen: the frame's fixed cell box, a bit larger (A12: independent of captures). */
+function screenBox(entry: FrameInfo | undefined): { width: number; height: number } {
+  if (!entry) return { width: PLACEHOLDER_W, height: PLACEHOLDER_H }
+  const box = cellBox(entry)
+  return { width: Math.round(box.width * 1.125), height: Math.round(box.height * 1.125) }
 }
 
 export default function SceneGraph({ scene, frames, variants, onNavigateNode }: SceneGraphProps) {
   const { screens, edges } = useMemo(() => buildGraph(scene, variants), [scene, variants])
+  const versions = useFrameVersions()
+  const [visibleRect, setVisibleRect] = useState<CanvasRect | null>(null)
 
-  const tasks: SnapshotTask[] = useMemo(() => {
-    const out: SnapshotTask[] = []
-    for (const screen of screens) {
-      const entry = frames.find((e) => e.name === screen.frame)
-      const stateObj =
-        entry?.states[screen.state] ??
-        (entry ? entry.states[Object.keys(entry.states)[0]] : undefined)
-      if (!entry || !stateObj) continue
-      const vSig = serializeVisibleVariants(entry, variants)
-      const visible = visibleVariantsFor(entry, variants)
-      out.push({
-        key: `scene-screen::${screen.frame}::${screen.state}::${vSig}`,
-        frame: entry.name, state: screen.state, variants: visible,
-      })
-    }
-    return out
-  }, [screens, variants, frames])
-
-  const { snapshots, stage } = useFrozenSnapshots(tasks)
-
-  const { placed, byKey, contentWidth, contentHeight, initialReady } = useMemo(() => {
+  const { placed, byKey, contentWidth, contentHeight } = useMemo(() => {
     const columns = new Map<number, Screen[]>()
     let maxLevel = 0
     for (const s of screens) {
@@ -217,13 +191,10 @@ export default function SceneGraph({ scene, frames, variants, onNavigateNode }: 
 
     const sizeOf = (s: Screen) => {
       const entry = frames.find((e) => e.name === s.frame)
-      const vSig = serializeVisibleVariants(entry, variants)
-      const taskKey = `scene-screen::${s.frame}::${s.state}::${vSig}`
-      const snap = snapshots[taskKey]
+      const state = entry?.states[s.state] ? s.state : Object.keys(entry?.states ?? {})[0] ?? s.state
       return {
-        taskKey,
-        width: snap?.width ?? PLACEHOLDER_W,
-        height: snap?.height ?? PLACEHOLDER_H,
+        taskKey: entry ? snapshotKey(entry, state, variants as Record<string, string>) : `missing::${s.frame}::${s.state}`,
+        ...screenBox(entry),
       }
     }
 
@@ -259,17 +230,9 @@ export default function SceneGraph({ scene, frames, variants, onNavigateNode }: 
       const colH = colHeights.get(lvl) ?? 0
       let curY = PAD_Y + HEADER_OFFSET + Math.round((tallestCol - colH) / 2)
       const x = colX.get(lvl) ?? PAD_X
-
       for (const s of col) {
         const sz = sizeOf(s)
-        placedList.push({
-          ...s,
-          taskKey: sz.taskKey,
-          x,
-          y: curY,
-          width: sz.width,
-          height: sz.height,
-        })
+        placedList.push({ ...s, taskKey: sz.taskKey, x, y: curY, width: sz.width, height: sz.height })
         curY += sz.height + ROW_GAP
       }
     }
@@ -277,16 +240,25 @@ export default function SceneGraph({ scene, frames, variants, onNavigateNode }: 
     const map = new Map(placedList.map((p) => [p.key, p]))
     const totalW = Math.max(PAD_X * 2, runX - COL_GAP + PAD_X)
     const totalH = Math.max(PAD_Y * 2, PAD_Y * 2 + HEADER_OFFSET + tallestCol)
-    const allMeasured = tasks.every((t) => Boolean(snapshots[t.key]))
+    return { placed: placedList, byKey: map, contentWidth: totalW, contentHeight: totalH }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screens, variants, frames, versions])
 
-    return {
-      placed: placedList,
-      byKey: map,
-      contentWidth: totalW,
-      contentHeight: totalH,
-      initialReady: allMeasured,
+  // Screens in view first (A12).
+  const tasks: SnapshotTask[] = useMemo(() => {
+    const out: SnapshotTask[] = []
+    for (const screen of placed) {
+      const entry = frames.find((e) => e.name === screen.frame)
+      if (!entry || !Object.keys(entry.states).length) continue
+      const state = entry.states[screen.state] ? screen.state : Object.keys(entry.states)[0]
+      const inView = Boolean(visibleRect && visibleRect.x < screen.x + screen.width && screen.x < visibleRect.x + visibleRect.width
+        && visibleRect.y < screen.y + screen.height && screen.y < visibleRect.y + visibleRect.height)
+      out.push({ key: screen.taskKey, frame: entry, state, variants: variants as Record<string, string>, priority: inView ? 0 : 1 })
     }
-  }, [screens, variants, snapshots, tasks])
+    return out
+  }, [placed, variants, frames, visibleRect])
+
+  const { results, stage } = useFrozenSnapshots(tasks)
 
   if (screens.length === 0) {
     return (
@@ -303,7 +275,7 @@ export default function SceneGraph({ scene, frames, variants, onNavigateNode }: 
         contentWidth={contentWidth}
         contentHeight={contentHeight}
         fitKey={`scene-overview::${scene.name}`}
-        readyToFit={initialReady}
+        onVisibleRectChange={setVisibleRect}
       >
         {/* Prototype flow connectors */}
         <svg
@@ -407,7 +379,7 @@ export default function SceneGraph({ scene, frames, variants, onNavigateNode }: 
 
         {/* Screen UI artboards */}
         {placed.map((screen) => {
-          const snap = snapshots[screen.taskKey]
+          const result = results[screen.taskKey]
           const navigable = Boolean(screen.nodeId)
 
           return (
@@ -476,14 +448,7 @@ export default function SceneGraph({ scene, frames, variants, onNavigateNode }: 
                     : ''
                 }`}
               >
-                {snap ? (
-                  <FrozenThumb html={snap.html} />
-                ) : (
-                  <div
-                    style={{ width: screen.width, height: screen.height }}
-                    className="animate-pulse rounded-lg bg-gray-200/70"
-                  />
-                )}
+                <FrozenThumb result={result} box={screen} label={`${screen.frame} · ${screen.state}`} />
               </div>
             </div>
           )

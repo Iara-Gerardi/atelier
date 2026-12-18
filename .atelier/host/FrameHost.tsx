@@ -9,14 +9,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FrameViewport } from '../registry/types'
-import { mergeRoute } from '../runtime/route'
 import { isProblem, KIND_LABELS, type Diagnosis, type OutcomeKind } from '../runtime/diagnose'
 import {
   CHANNEL, isEnvelope, serializeViewport, viewportSize, VIEWPORT_PRESETS,
   type FrameInfo, type FrameMessage, type HostMessage, type NavigationVia,
   type NetworkLogEntry, type RenderRequest, type SceneRequest, type SerializedError,
 } from '../runtime/protocol'
-import { frameDocumentUrl, frameOrigin, newSessionId } from './frameUrl'
+import { frameDocumentUrl, frameOrigin, newSessionId, renderRequest } from './frameUrl'
 import { createWatchdog } from './watchdog'
 
 export interface LogEntry {
@@ -61,6 +60,7 @@ const KIND_STYLES: Record<OutcomeKind, string> = {
   'network-blocked': 'bg-amber-50 text-amber-800',
   'request-storm': 'bg-red-50 text-red-700',
   'broken-media': 'bg-orange-50 text-orange-700',
+  'scenario-failed': 'bg-orange-50 text-orange-700',
   timeout: 'bg-red-50 text-red-700',
   unresponsive: 'bg-red-50 text-red-700',
 }
@@ -80,7 +80,7 @@ export function OutcomeBadge({ diagnosis, className = '' }: { diagnosis: Diagnos
   return (
     <span
       data-atelier-outcome-badge={diagnosis.kind}
-      title={[diagnosis.detail, diagnosis.hint].filter(Boolean).join('\n\n')}
+      title={[diagnosis.detail, diagnosis.evidence.slice(0, 8).join('\n'), diagnosis.hint].filter(Boolean).join('\n\n')}
       className={`inline-flex max-w-full items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium ${KIND_STYLES[diagnosis.kind]} ${className}`}
     >
       {KIND_LABELS[diagnosis.kind]}
@@ -102,21 +102,12 @@ export default function FrameHost({
   const docKey = JSON.stringify([frame.file, stateKey, relevant, serializeViewport(viewport), scene?.name, scene?.node, scene?.outcomes.map((o) => o.id), resets])
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const session = useMemo(() => newSessionId('frame'), [docKey])
-  const stateInfo = frame.states[stateKey]
-  const request: RenderRequest = useMemo(() => ({
-    session,
-    file: frame.file,
-    frame: frame.name,
-    state: stateKey,
-    variants,
-    parentOrigin: location.origin,
-    scene,
-    route: mergeRoute(frame.route, stateInfo?.route),
-    storage: stateInfo?.storage,
-    cookies: stateInfo?.cookies,
-  // Variants outside `frame.axes` must not remount the document.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [session])
+  const request: RenderRequest = useMemo(
+    () => renderRequest({ session, frame, stateKey, variants, scene }),
+    // Variants outside `frame.axes` must not remount the document.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session],
+  )
   const src = useMemo(() => frameDocumentUrl(request), [request])
 
   const iframeRef = useRef<HTMLIFrameElement>(null)

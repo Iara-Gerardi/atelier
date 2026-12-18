@@ -32,6 +32,14 @@ function backendPlugin(hits: string[]): Plugin {
         res.setHeader('content-type', 'application/json')
         res.end('{"n":99}')
       })
+      // A 1×1 PNG served after `?ms=` (A6: images that arrive late).
+      server.middlewares.use('/slow-image.png', (req, res) => {
+        const ms = Number(new URL(req.url ?? '', 'http://x').searchParams.get('ms') ?? 0)
+        setTimeout(() => {
+          res.setHeader('content-type', 'image/png')
+          res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'))
+        }, ms)
+      })
     },
   }
 }
