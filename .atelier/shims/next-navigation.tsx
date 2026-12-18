@@ -1,73 +1,89 @@
 /**
  * Atelier shim for `next/navigation`.
  *
- * Aliased over the real module in the Vite preview (see the Vite config's
- * `nextShims`). Client components that call `useRouter()`, `usePathname()`,
- * etc. render without a Next.js runtime. In scene mode, `router.push(href)` /
- * `router.replace(href)` dispatch the outcome whose `href` matches — so a
- * component's ordinary navigation drives the scene with no Atelier-specific
- * code. Outside scenes the navigation methods are no-ops.
+ * Route hooks report the frame's app route (`meta.route`, see the README),
+ * never the workbench URL, and re-render when the frame changes its own
+ * query (`router.push('?tab=2')`). Navigation to another path is handed to
+ * the workbench: in a scene the outcome whose `href` matches is dispatched,
+ * otherwise it is logged as blocked. `redirect()` and `notFound()` throw typed
+ * errors that the frame runtime classifies (and, for redirects, dispatches).
  */
-import { useSceneOutcome } from '../SceneActionContext'
+import { useMemo, useSyncExternalStore } from 'react'
+import { AtelierNotFound, AtelierRedirect } from '../runtime/errors'
+import { frameNavigate } from '../runtime/navigation'
+import { routeParams, subscribeRoute } from '../runtime/route'
 
 export interface AtelierRouter {
-  push: (href: string) => void
-  replace: (href: string) => void
-  prefetch: () => void
+  push: (href: string, options?: { scroll?: boolean }) => void
+  replace: (href: string, options?: { scroll?: boolean }) => void
+  prefetch: (href?: string) => void
   back: () => void
   forward: () => void
   refresh: () => void
 }
 
-export function useRouter(): AtelierRouter {
-  const scene = useSceneOutcome()
-  const navigate = (href: string) => {
-    if (scene?.dispatchByHref(href)) return
-    if (import.meta.env.DEV) {
-      console.info(`[atelier] router navigation to "${href}" ignored (no matching outcome).`)
-    }
-  }
-  return {
-    push: navigate,
-    replace: navigate,
-    prefetch: () => {},
-    back: () => {},
-    forward: () => {},
-    refresh: () => {},
-  }
+const router: AtelierRouter = {
+  push: (href) => { frameNavigate(href, 'router') },
+  replace: (href) => { frameNavigate(href, 'router', { replace: true }) },
+  prefetch: () => {},
+  back: () => history.back(),
+  forward: () => history.forward(),
+  refresh: () => {},
 }
+
+export function useRouter(): AtelierRouter {
+  return router
+}
+
+const serverPath = () => '/'
+const serverSearch = () => ''
 
 export function usePathname(): string {
-  return typeof window === 'undefined' ? '/' : window.location.pathname
+  return useSyncExternalStore(subscribeRoute, () => location.pathname, serverPath)
 }
 
-export function useSearchParams(): URLSearchParams {
-  return new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)
+/** Read-only view of the frame's query string. */
+export class ReadonlyURLSearchParams extends URLSearchParams {
+  append(): void { throw new Error('ReadonlyURLSearchParams cannot be modified.') }
+  delete(): void { throw new Error('ReadonlyURLSearchParams cannot be modified.') }
+  set(): void { throw new Error('ReadonlyURLSearchParams cannot be modified.') }
+  sort(): void { throw new Error('ReadonlyURLSearchParams cannot be modified.') }
 }
 
-export function useParams<T = Record<string, string | string[]>>(): T {
-  return {} as T
+export function useSearchParams(): ReadonlyURLSearchParams {
+  const search = useSyncExternalStore(subscribeRoute, () => location.search, serverSearch)
+  return useMemo(() => new ReadonlyURLSearchParams(search), [search])
+}
+
+export function useParams<T extends Record<string, string | string[]> = Record<string, string | string[]>>(): T {
+  return useSyncExternalStore(subscribeRoute, routeParams, routeParams) as T
 }
 
 export function useSelectedLayoutSegment(): string | null {
-  return null
+  return useSelectedLayoutSegments()[0] ?? null
 }
 
 export function useSelectedLayoutSegments(): string[] {
-  return []
+  const pathname = usePathname()
+  return pathname.split('/').filter(Boolean)
 }
 
 export function redirect(href: string): never {
-  if (import.meta.env.DEV) {
-    console.info(`[atelier] redirect("${href}") is a no-op in the preview.`)
-  }
-  throw new Error(`ATELIER_REDIRECT:${href}`)
+  throw new AtelierRedirect(href)
 }
 
 export const permanentRedirect = redirect
 
 export function notFound(): never {
-  throw new Error('ATELIER_NOT_FOUND')
+  throw new AtelierNotFound()
+}
+
+export function forbidden(): never {
+  throw new AtelierNotFound()
+}
+
+export function unauthorized(): never {
+  throw new AtelierNotFound()
 }
 
 export enum RedirectType {
