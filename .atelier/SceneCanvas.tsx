@@ -1,8 +1,7 @@
-import { registry } from './registry'
-import type { Outcome, RegistryEntry, SceneEntry, SceneNode, StateKey } from './registry/types'
-import type { VariantKey, VariantValues } from './variants'
-import { SceneActionContext, type SceneActionContextValue } from './SceneActionContext'
-import FrameSurface from './FrameSurface'
+import type { FrameViewport, Outcome, SceneEntry, SceneNode, StateKey } from './registry/types'
+import type { FrameInfo, NavigationVia } from './runtime/protocol'
+import type { VariantValues } from './variants'
+import FrameHost from './host/FrameHost'
 import StateBar from './StateBar'
 
 interface SceneCanvasProps {
@@ -12,7 +11,10 @@ interface SceneCanvasProps {
   displayedFrame?: string
   /** Optional state override, set by either an outcome dispatch or StateBar interaction. */
   displayedState?: StateKey
+  frames: readonly FrameInfo[]
   variants: VariantValues
+  viewport: FrameViewport
+  onViewportChange: (viewport: FrameViewport) => void
   onDispatch: (outcomeId: string) => void
   onStateChange: (state: StateKey) => void
   onRestart: () => void
@@ -41,7 +43,7 @@ function NodeBadge({ nodeId, onClick }: { nodeId: string; onClick?: () => void }
 function passesGate(node: SceneNode, variants: VariantValues): boolean {
   if (!node.gate) return true
   try {
-    return node.gate({ variants })
+    return node.gate({ variants } as Parameters<NonNullable<SceneNode["gate"]>>[0])
   } catch {
     return false
   }
@@ -54,6 +56,15 @@ function passesGate(node: SceneNode, variants: VariantValues): boolean {
  */
 function visibleOutcomes(node: SceneNode, currentFrame: string): Outcome[] {
   return (node.outcomes ?? []).filter((o) => o.frame !== currentFrame)
+}
+
+/**
+ * Outcome whose `href` matches a navigation target: exact match first, then
+ * prefix. (Kept as is for now; locale/basePath/dynamic-segment matching is
+ * tracked separately.)
+ */
+export function matchOutcomeByHref(outcomes: readonly Outcome[], target: string): Outcome | undefined {
+  return outcomes.find((o) => o.href === target) ?? outcomes.find((o) => o.href && target.startsWith(o.href))
 }
 
 function ErrorPanel({ children }: { children: React.ReactNode }) {
@@ -69,7 +80,10 @@ export default function SceneCanvas({
   currentNodeId,
   displayedFrame,
   displayedState,
+  frames,
   variants,
+  viewport,
+  onViewportChange,
   onDispatch,
   onStateChange,
   onRestart,
@@ -125,7 +139,7 @@ export default function SceneCanvas({
   const overrideFrame = redirected ? undefined : displayedFrame
   const overrideState = redirected ? undefined : displayedState
   const frameName = overrideFrame ?? renderedNode.frame
-  const frame: RegistryEntry | undefined = registry.find((e) => e.name === frameName)
+  const frame: FrameInfo | undefined = frames.find((e) => e.name === frameName)
 
   if (!frame) {
     return (
@@ -154,41 +168,24 @@ export default function SceneCanvas({
     )
   }
 
-  const variantKeys = (frame.variants ?? []) as readonly VariantKey[]
-  const visibleVariants = Object.fromEntries(
-    variantKeys.map((k) => [k, variants[k]]),
-  ) as Partial<VariantValues>
-  const renderKey = `${scene.name}:${renderedNodeId}:${frameName}:${stateKey}:${variantKeys
-    .map((k) => `${k}=${variants[k]}`)
-    .join(',')}`
-
   // Outcomes flow from the *intended* (entry) node only. The user is
-  // conceptually "at the form" until they restart — even if they're now
-  // viewing the status frame after dispatching, the form's outcomes are still
-  // their next-step menu. We then strip any outcome whose target equals the
-  // currently-rendered frame, because same-frame transitions are nonsense in
-  // v3. When the gate failed we expose no outcomes at all (the user is at the
-  // fallback, no real action is in scope).
+  // conceptually "at the form" until they restart. Outcomes targeting the
+  // rendered frame are dropped (same-frame changes are the StateBar's job).
+  // When the gate failed no outcome is in scope.
   const outcomesForContext = redirected ? [] : visibleOutcomes(intendedNode, frameName)
 
   /**
-   * Dispatch by route: used by the `next/navigation` and `next/link` shims so
-   * a component's real `router.push('/x')` / `<Link href="/x">` drives the
-   * scene. Matches an in-scope outcome's `href` exactly first, then by prefix.
+   * A navigation from the frame document (Link, anchor, router, form,
+   * location, redirect). Dispatches the matching outcome or explains why not.
    */
-  function dispatchByHref(target: string): boolean {
-    const exact = outcomesForContext.find((o) => o.href === target)
-    const match =
-      exact ?? outcomesForContext.find((o) => o.href && target.startsWith(o.href))
-    if (!match) return false
+  function handleNavigate(href: string, via: NavigationVia): string {
+    const match = matchOutcomeByHref(outcomesForContext, href)
+    if (!match) {
+      const candidates = outcomesForContext.map((o) => o.href).filter(Boolean)
+      return `ignored: no outcome matches ${href}${candidates.length ? ` (candidates: ${candidates.join(', ')})` : ''}`
+    }
     onDispatch(match.id)
-    return true
-  }
-
-  const action: SceneActionContextValue = {
-    outcomes: outcomesForContext,
-    dispatch: onDispatch,
-    dispatchByHref,
+    return `dispatched ${match.id} (${via})`
   }
 
   const atInitial =
@@ -266,23 +263,16 @@ export default function SceneCanvas({
         />
       )}
 
-      <FrameSurface
-        frameName={frameName}
+      <FrameHost
+        frame={frame}
         stateKey={stateKey}
-        renderKey={renderKey}
-      >
-        <SceneActionContext.Provider value={action}>
-          {scene.category === 'Auto' ? (
-            <div style={{ display: 'contents' }} onClick={event => {
-              if (event.defaultPrevented || !(event.target instanceof Element)) return
-              const href = event.target.closest('a')?.getAttribute('href')
-              if (href && dispatchByHref(href)) event.preventDefault()
-            }}>
-              {state.render({ variants: visibleVariants })}
-            </div>
-          ) : state.render({ variants: visibleVariants })}
-        </SceneActionContext.Provider>
-      </FrameSurface>
+        variants={variants}
+        viewport={viewport}
+        onViewportChange={onViewportChange}
+        scene={{ name: scene.name, node: renderedNodeId, outcomes: outcomesForContext }}
+        onNavigate={handleNavigate}
+        onDispatch={onDispatch}
+      />
     </div>
   )
 }

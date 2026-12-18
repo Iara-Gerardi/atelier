@@ -1,34 +1,30 @@
-import type { RegistryEntry, StateKey } from '@/.atelier/registry/types'
-import type { VariantKey, VariantValues } from './variants'
-import FrameSurface from './FrameSurface'
+import type { FrameViewport, StateKey } from './registry/types'
+import type { FrameInfo } from './runtime/protocol'
+import type { VariantValues } from './variants'
+import FrameHost from './host/FrameHost'
 
 interface ComponentCanvasProps {
-  entry: RegistryEntry
+  entry: FrameInfo
   activeState: StateKey
   variants: VariantValues
+  viewport: FrameViewport
+  onViewportChange: (viewport: FrameViewport) => void
 }
 
-export default function ComponentCanvas({ entry, activeState, variants }: ComponentCanvasProps) {
-  const state = entry.states[activeState] ?? entry.states[Object.keys(entry.states)[0]]
-  const { render, description } = state
-  const variantKeys = (entry.variants ?? []) as readonly VariantKey[]
-  const visibleVariants = Object.fromEntries(
-    variantKeys.map((k) => [k, variants[k]]),
-  ) as Partial<VariantValues>
-  const renderKey = `${entry.name}:${activeState}:${variantKeys
-    .map((k) => `${k}=${variants[k]}`)
-    .join(',')}`
-
+/** Live frame mode: one state of one frame in its own frame document. */
+export default function ComponentCanvas({ entry, activeState, variants, viewport, onViewportChange }: ComponentCanvasProps) {
+  const stateKey = activeState in entry.states ? activeState : Object.keys(entry.states)[0]
+  const description = entry.states[stateKey]?.description
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {description && <p className="sr-only">{description}</p>}
-      <FrameSurface
-        frameName={entry.name}
-        stateKey={activeState in entry.states ? activeState : Object.keys(entry.states)[0]}
-        renderKey={renderKey}
-      >
-        {render({ variants: visibleVariants })}
-      </FrameSurface>
+      <FrameHost
+        frame={entry}
+        stateKey={stateKey}
+        variants={variants}
+        viewport={viewport}
+        onViewportChange={onViewportChange}
+      />
     </div>
   )
 }

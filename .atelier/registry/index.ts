@@ -61,7 +61,7 @@ function wrapStates(mod: FrameModule): FrameModule['default'] {
 
 export const registry: RegistryEntry[] = Object.values(frameMods).map((mod) => ({
   ...mod.meta,
-  variants: [...new Set([...providerAxes, ...(mod.meta.variants ?? [])])],
+  variants: [...new Set([...providerAxes, ...(mod.meta.variants ?? [])])] as VariantKey[],
   states: wrapStates(mod),
 }))
 

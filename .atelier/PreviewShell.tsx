@@ -1,13 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { RegistryEntry, SceneEntry, StateKey } from '@/.atelier/registry/types'
-import { registry, scenes } from './registry'
-import {
-  defaultVariants,
-  variantAxes,
-  type PartialVariants,
-  type VariantKey,
-  type VariantValues,
-} from './variants'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { FrameViewport, SceneEntry, StateKey } from './registry/types'
+import { loadScenes, onScenesChanged, type SceneLoad } from './registry/scenes'
+import type { FrameInfo, Manifest } from './runtime/protocol'
+import { parseViewport, serializeViewport } from './runtime/protocol'
+import { defaultVariants, variantAxes, type PartialVariants, type VariantKey, type VariantValues } from './variants'
 import StateBar from './StateBar'
 import ComponentCanvas from './ComponentCanvas'
 import CanvasGrid from './CanvasGrid'
@@ -16,124 +12,110 @@ import { sceneVariantKeys } from './sceneVariants'
 import ScanStatus from './ScanStatus'
 import SceneCanvas from './SceneCanvas'
 import SceneGraph from './SceneGraph'
+import { useManifest } from './host/useManifest'
 
 type Mode = 'frame' | 'scene' | 'canvas'
 
 interface Selection {
   mode: Mode
-  frameIndex: number
+  /** Selected frame (frame and canvas modes). */
+  frame: string
   stateKey: StateKey
-  sceneIndex: number
+  scene: string
   nodeId: string
-  /**
-   * Scene-mode-only override of the rendered frame, set after the user
-   * dispatches an outcome. Undefined means "render the node's frame".
-   */
+  /** Scene-mode override of the rendered frame, set after an outcome dispatch. */
   sceneFrame?: string
-  /**
-   * Scene-mode-only override of the rendered state, set by either an outcome
-   * dispatch (= outcome.state) or a StateBar interaction.
-   */
+  /** Scene-mode override of the rendered state (outcome dispatch or StateBar). */
   sceneState?: StateKey
+  /** Explicit viewport; `undefined` uses the frame's `meta.viewport`. */
+  viewport?: FrameViewport
+  overview: boolean
 }
 
-function parseVariantsParam(raw: string | null): Partial<VariantValues> {
-  if (!raw) return {}
-  const out: Partial<VariantValues> = {}
-  for (const piece of raw.split(',')) {
+function parseVariantsParam(raw: string | null): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const piece of raw?.split(',') ?? []) {
     const [key, value] = piece.split(':')
-    if (!key || !value) continue
-    if (!(key in variantAxes)) continue
-    const axis = variantAxes[key as VariantKey]
-    if (axis.values.some((v) => v.value === value)) {
-      ;(out as Record<string, string>)[key] = value
-    }
+    if (key && value && variantAxes[key]?.values.some((v) => v.value === value)) out[key] = value
   }
   return out
 }
 
 function serializeVariants(values: VariantValues): string {
-  // Only encode non-default values so URLs stay short and round-trip cleanly.
-  return (Object.keys(variantAxes) as VariantKey[])
+  // Only non-default values, so URLs stay short and round-trip cleanly.
+  return Object.keys(variantAxes)
     .filter((k) => values[k] !== defaultVariants[k])
     .map((k) => `${k}:${values[k]}`)
     .join(',')
 }
 
-function resolveInitialSelection(): Selection {
-  const params = new URLSearchParams(window.location.search)
+function firstState(frame: FrameInfo | undefined): StateKey {
+  return frame ? Object.keys(frame.states)[0] ?? '' : ''
+}
+
+/** Selection encoded in the URL; also used on Back/Forward (popstate). */
+export function selectionFromUrl(search: string, frames: readonly FrameInfo[], scenes: readonly SceneEntry[]): Selection {
+  const params = new URLSearchParams(search)
+  const viewport = parseViewport(params.get('vp'))
+  const frameParam = params.get('frame')
+  const stateParam = params.get('state')
   const sceneName = params.get('scene')
-  if (sceneName) {
-    const sceneIndex = scenes.findIndex((s) => s.name === sceneName)
-    if (sceneIndex !== -1) {
-      const scene = scenes[sceneIndex]
-      const nodeParam = params.get('node')
-      const nodeId =
-        nodeParam && scene.scene.nodes[nodeParam] ? nodeParam : scene.scene.initial
-      const frameParam = params.get('frame') ?? undefined
-      const sceneFrame =
-        frameParam && registry.some((r) => r.name === frameParam) ? frameParam : undefined
-      const stateParam = params.get('state') ?? undefined
-      const stateFrame =
-        sceneFrame ?? scene.scene.nodes[nodeId]?.frame ?? ''
-      const stateRegistry = registry.find((r) => r.name === stateFrame)
-      const sceneState =
-        stateParam && stateRegistry?.states[stateParam] ? stateParam : undefined
-      return {
-        mode: 'scene',
-        sceneIndex,
-        nodeId,
-        sceneFrame,
-        sceneState,
-        frameIndex: 0,
-        stateKey: registry.length > 0 ? Object.keys(registry[0].states)[0] : '',
-      }
-    }
-  }
-  if (params.get('mode') === 'canvas') {
+  const scene = sceneName ? scenes.find((s) => s.name === sceneName) : undefined
+  const base = { scene: scenes[0]?.name ?? '', nodeId: scenes[0]?.scene.initial ?? '', viewport, overview: false }
+  if (scene) {
+    const nodeParam = params.get('node')
+    const nodeId = nodeParam && scene.scene.nodes[nodeParam] ? nodeParam : scene.scene.initial
+    const sceneFrame = frameParam && frames.some((f) => f.name === frameParam) ? frameParam : undefined
+    const stateFrame = frames.find((f) => f.name === (sceneFrame ?? scene.scene.nodes[nodeId]?.frame))
+    const sceneState = stateParam && stateFrame?.states[stateParam] ? stateParam : undefined
     return {
-      mode: 'canvas',
-      sceneIndex: 0,
-      nodeId: scenes.length > 0 ? scenes[0].scene.initial : '',
-      frameIndex: 0,
-      stateKey: registry.length > 0 ? Object.keys(registry[0].states)[0] : '',
+      ...base, mode: 'scene', scene: scene.name, nodeId, sceneFrame, sceneState,
+      frame: frames[0]?.name ?? '', stateKey: firstState(frames[0]), overview: params.get('overview') === '1',
     }
   }
-  const frameName = params.get('frame')
-  let frameIndex = 0
-  if (frameName) {
-    const idx = registry.findIndex((e) => e.name === frameName)
-    if (idx !== -1) frameIndex = idx
-  }
-  const state = params.get('state')
-  const stateKeys = registry.length > 0 ? Object.keys(registry[frameIndex].states) : []
-  const stateKey = state && stateKeys.includes(state) ? state : stateKeys[0] ?? ''
-  return {
-    mode: 'frame',
-    frameIndex,
-    stateKey,
-    sceneIndex: 0,
-    nodeId: scenes.length > 0 ? scenes[0].scene.initial : '',
-  }
+  const frame = frames.find((f) => f.name === frameParam) ?? frames[0]
+  const stateKey = stateParam && frame?.states[stateParam] ? stateParam : firstState(frame)
+  return { ...base, mode: params.get('mode') === 'canvas' ? 'canvas' : 'frame', frame: frame?.name ?? '', stateKey }
 }
 
-function resolveInitialVariants(): VariantValues {
-  const params = new URLSearchParams(window.location.search)
-  return { ...defaultVariants, ...parseVariantsParam(params.get('v')) }
+export function selectionToUrl(selection: Selection, variants: VariantValues): string {
+  const params = new URLSearchParams()
+  if (selection.mode === 'scene') {
+    params.set('scene', selection.scene)
+    params.set('node', selection.nodeId)
+    if (selection.sceneFrame) params.set('frame', selection.sceneFrame)
+    if (selection.sceneState) params.set('state', selection.sceneState)
+    if (selection.overview) params.set('overview', '1')
+  } else {
+    if (selection.mode === 'canvas') params.set('mode', 'canvas')
+    if (selection.frame) {
+      params.set('frame', selection.frame)
+      params.set('state', selection.stateKey)
+    }
+  }
+  if (selection.viewport) params.set('vp', serializeViewport(selection.viewport))
+  const serialized = serializeVariants(variants)
+  if (serialized) params.set('v', serialized)
+  const query = params.toString()
+  return query ? `?${query}` : location.pathname
 }
 
-function groupByCategory(entries: RegistryEntry[]): Record<string, RegistryEntry[]> {
-  return entries.reduce<Record<string, RegistryEntry[]>>((acc, entry) => {
-    const group = acc[entry.category] ?? []
-    return { ...acc, [entry.category]: [...group, entry] }
+/** Navigation-level part of a selection: changes to it get their own history entry. */
+function historyKey(selection: Selection): string {
+  return JSON.stringify([selection.mode, selection.frame, selection.stateKey, selection.scene, selection.nodeId,
+    selection.sceneFrame, selection.sceneState, selection.overview])
+}
+
+function groupByCategory<T extends { category: string }>(entries: readonly T[]): Record<string, T[]> {
+  return entries.reduce<Record<string, T[]>>((acc, entry) => {
+    ;(acc[entry.category] ??= []).push(entry)
+    return acc
   }, {})
 }
 
-function groupScenesByCategory(entries: SceneEntry[]): Record<string, SceneEntry[]> {
-  return entries.reduce<Record<string, SceneEntry[]>>((acc, entry) => {
-    const group = acc[entry.category] ?? []
-    return { ...acc, [entry.category]: [...group, entry] }
-  }, {})
+function isEditable(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null
+  return Boolean(element && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)))
 }
 
 function GridIcon() {
@@ -167,149 +149,152 @@ function GraphIcon() {
   )
 }
 
-/** Variants the scene depends on: frame opt-ins, gate reads and outcome `set` flips. */
-function sceneRelevantVariants(scene: SceneEntry): VariantKey[] {
-  return sceneVariantKeys(scene.scene, (name) =>
-    registry.find((e) => e.name === name)?.variants as readonly VariantKey[] | undefined,
+/** Variants the scene depends on: frame axes, gate reads and outcome `set` flips. */
+function sceneRelevantVariants(scene: SceneEntry, frames: readonly FrameInfo[]): VariantKey[] {
+  return sceneVariantKeys(scene.scene, (name) => frames.find((e) => e.name === name)?.axes)
+}
+
+function useScenes(): SceneLoad | null {
+  const [load, setLoad] = useState<SceneLoad | null>(null)
+  useEffect(() => {
+    let alive = true
+    void loadScenes().then((value) => { if (alive) setLoad(value) })
+    const off = onScenesChanged((reload) => { void reload().then((value) => { if (alive) setLoad(value) }) })
+    return () => { alive = false; off() }
+  }, [])
+  return load
+}
+
+function LoadingShell({ error }: { error: string | null }) {
+  return (
+    <div className="atelier-ui flex h-screen items-center justify-center bg-gray-50 font-sans text-sm text-gray-500">
+      <p role={error ? 'alert' : 'status'}>{error ?? 'Loading frames…'}</p>
+    </div>
   )
 }
 
+/**
+ * Workbench shell. Waits for the frame manifest (sent by a hidden document
+ * that loads the project's frame modules) and the scene modules, then renders
+ * the navigation, bars and the active surface. Live frames render in their own
+ * documents (see `host/FrameHost.tsx`).
+ */
 export default function PreviewShell() {
-  const [selection, setSelection] = useState<Selection>(() => resolveInitialSelection())
-  const [variants, setVariants] = useState<VariantValues>(() => resolveInitialVariants())
-  const [sceneGraphOpen, setSceneGraphOpen] = useState(() => {
-    const params = new URLSearchParams(window.location.search)
-    return params.get('overview') === '1'
-  })
+  const { manifest, error, element } = useManifest()
+  const scenes = useScenes()
+  return (
+    <>
+      {element}
+      {manifest && scenes ? <Workbench manifest={manifest} sceneLoad={scenes} /> : <LoadingShell error={error} />}
+    </>
+  )
+}
+
+function ProblemList({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad: SceneLoad }) {
+  const unknownAxes = manifest.providerAxes.filter((axis) => !(axis in variantAxes))
+  const items = [
+    ...manifest.failures.map((f) => `${f.file}: ${f.error.message}`),
+    ...sceneLoad.failures.map((f) => `${f.file}: ${f.message}`),
+    ...manifest.warnings,
+    ...unknownAxes.map((axis) => `providers.tsx exports variant "${axis}", which is not declared in variants.ts.`),
+  ]
+  if (!items.length) return null
+  return (
+    <details className="mx-3 mb-4 rounded-md bg-red-950/60 px-3 py-2 text-[11px] text-red-200">
+      <summary className="cursor-pointer font-medium">{items.length} file{items.length === 1 ? '' : 's'} could not load</summary>
+      <ul className="mt-2 space-y-1">
+        {items.map((item) => <li key={item} className="break-words">{item}</li>)}
+      </ul>
+    </details>
+  )
+}
+
+function Workbench({ manifest, sceneLoad }: { manifest: Manifest; sceneLoad: SceneLoad }) {
+  const frames = manifest.frames
+  const scenes = sceneLoad.scenes
+  const [selection, setSelection] = useState<Selection>(() => selectionFromUrl(location.search, frames, scenes))
+  const [variants, setVariants] = useState<VariantValues>(() => ({
+    ...defaultVariants, ...parseVariantsParam(new URLSearchParams(location.search).get('v')),
+  }))
   const [canvasFocus, setCanvasFocus] = useState<{ frameName: string; seq: number } | null>(null)
+
+  // A18: navigation-level changes push a history entry, tweaks (variants,
+  // viewport) replace it; Back/Forward restore the selection from the URL.
+  const [lastKey, setLastKey] = useState(() => historyKey(selection))
   useEffect(() => {
-    const params = new URLSearchParams()
-    if (selection.mode === 'scene') {
-      const scene = scenes[selection.sceneIndex]
-      if (scene) {
-        params.set('scene', scene.name)
-        params.set('node', selection.nodeId)
-        if (selection.sceneFrame) params.set('frame', selection.sceneFrame)
-        if (selection.sceneState) params.set('state', selection.sceneState)
-        if (sceneGraphOpen) params.set('overview', '1')
-      }
-    } else if (selection.mode === 'canvas') {
-      params.set('mode', 'canvas')
-    } else {
-      const frame = registry[selection.frameIndex]
-      if (frame) {
-        params.set('frame', frame.name)
-        params.set('state', selection.stateKey)
-      }
+    const url = selectionToUrl(selection, variants)
+    const key = historyKey(selection)
+    if (key !== lastKey) {
+      history.pushState(null, '', url)
+      setLastKey(key)
+    } else if (url !== location.search && !(url === location.pathname && !location.search)) {
+      history.replaceState(null, '', url)
     }
-    const serialized = serializeVariants(variants)
-    if (serialized) params.set('v', serialized)
-    const query = params.toString()
-    window.history.replaceState(null, '', query ? `?${query}` : window.location.pathname)
-  }, [selection, variants, sceneGraphOpen])
+  }, [selection, variants, lastKey])
+  useEffect(() => {
+    function onPopState() {
+      const next = selectionFromUrl(location.search, frames, scenes)
+      setLastKey(historyKey(next))
+      setSelection(next)
+      setVariants({ ...defaultVariants, ...parseVariantsParam(new URLSearchParams(location.search).get('v')) } as VariantValues)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [frames, scenes])
 
-  const frameGroups = groupByCategory(registry)
-  const sceneGroups = groupScenesByCategory(scenes)
+  const frameGroups = groupByCategory(frames)
+  const sceneGroups = groupByCategory(scenes)
+  const activeFrame = frames.find((f) => f.name === selection.frame)
+  const activeScene = scenes.find((s) => s.name === selection.scene)
 
-  function selectFrame(idx: number) {
-    const entry = registry[idx]
-    if (!entry) return
-    const stateKey = Object.keys(entry.states)[0] ?? ''
-
+  function selectFrame(entry: FrameInfo) {
+    const stateKey = firstState(entry)
     if (selection.mode === 'canvas') {
-      setSelection((prev) => ({
-        ...prev,
-        frameIndex: idx,
-        stateKey,
-      }))
-      setCanvasFocus((prev) => ({
-        frameName: entry.name,
-        seq: (prev?.seq ?? 0) + 1,
-      }))
+      setSelection((prev) => ({ ...prev, frame: entry.name, stateKey }))
+      setCanvasFocus((prev) => ({ frameName: entry.name, seq: (prev?.seq ?? 0) + 1 }))
       return
     }
-
-    setSceneGraphOpen(false)
     setSelection((prev) => ({
-      ...prev,
-      mode: 'frame',
-      frameIndex: idx,
-      stateKey,
-      sceneFrame: undefined,
-      sceneState: undefined,
+      ...prev, mode: 'frame', frame: entry.name, stateKey, viewport: undefined,
+      sceneFrame: undefined, sceneState: undefined, overview: false,
     }))
   }
 
   function handleCanvasSelectFrame(frameName: string, stateKey: StateKey, cellVariants: PartialVariants = {}) {
-    const idx = registry.findIndex((e) => e.name === frameName)
-    if (idx === -1) return
-    setVariants((prev) => ({ ...prev, ...cellVariants }))
-    setSelection((prev) => ({
-      ...prev,
-      frameIndex: idx,
-      stateKey,
-    }))
+    setVariants((prev) => ({ ...prev, ...cellVariants }) as VariantValues)
+    setSelection((prev) => ({ ...prev, frame: frameName, stateKey }))
   }
 
   function handleCanvasOpenFrame(frameName: string, stateKey: StateKey, cellVariants: PartialVariants = {}) {
-    const idx = registry.findIndex((e) => e.name === frameName)
-    if (idx === -1) return
-    setSceneGraphOpen(false)
-    // Open the frame with the variant values of the row that was double-clicked.
-    setVariants((prev) => ({ ...prev, ...cellVariants }))
+    setVariants((prev) => ({ ...prev, ...cellVariants }) as VariantValues)
     setSelection((prev) => ({
-      ...prev,
-      mode: 'frame',
-      frameIndex: idx,
-      stateKey,
-      sceneFrame: undefined,
-      sceneState: undefined,
+      ...prev, mode: 'frame', frame: frameName, stateKey, viewport: undefined,
+      sceneFrame: undefined, sceneState: undefined, overview: false,
     }))
   }
 
-  function selectScene(idx: number) {
-    const scene = scenes[idx]
-    setSceneGraphOpen(false)
+  function selectScene(scene: SceneEntry) {
     setSelection((prev) => ({
-      ...prev,
-      mode: 'scene',
-      sceneIndex: idx,
-      nodeId: scene.scene.initial,
-      sceneFrame: undefined,
-      sceneState: undefined,
+      ...prev, mode: 'scene', scene: scene.name, nodeId: scene.scene.initial,
+      sceneFrame: undefined, sceneState: undefined, overview: false,
     }))
   }
 
-  function setActiveState(stateKey: StateKey) {
-    setSelection((prev) => ({ ...prev, stateKey }))
-  }
-
-  function setMode(mode: Mode) {
-    setSelection((prev) => ({ ...prev, mode }))
-  }
+  const setOverview = useCallback((overview: boolean) => setSelection((prev) => ({ ...prev, overview })), [])
 
   function navigateNode(nodeId: string) {
-    setSceneGraphOpen(false)
-    setSelection((prev) => ({
-      ...prev,
-      nodeId,
-      sceneFrame: undefined,
-      sceneState: undefined,
-    }))
+    setSelection((prev) => ({ ...prev, nodeId, sceneFrame: undefined, sceneState: undefined, overview: false }))
   }
 
   function handleDispatch(outcomeId: string) {
-    const scene = scenes[selection.sceneIndex]
-    if (!scene) return
-    const node = scene.scene.nodes[selection.nodeId]
+    if (!activeScene) return
+    const node = activeScene.scene.nodes[selection.nodeId]
     const outcome = node?.outcomes?.find((o) => o.id === outcomeId)
     if (!outcome) return
-    if (outcome.set) {
-      setVariants((prev) => ({ ...prev, ...outcome.set }))
-    }
+    if (outcome.set) setVariants((prev) => ({ ...prev, ...outcome.set }) as VariantValues)
     setSelection((prev) => ({
       ...prev,
-      nodeId: scene.category === 'Auto' && scene.scene.nodes[outcomeId]?.frame === outcome.frame ? outcomeId : prev.nodeId,
+      nodeId: activeScene.category === 'Auto' && activeScene.scene.nodes[outcomeId]?.frame === outcome.frame ? outcomeId : prev.nodeId,
       sceneFrame: outcome.frame,
       sceneState: outcome.state,
     }))
@@ -317,51 +302,39 @@ export default function PreviewShell() {
 
   function handleSceneStateChange(stateKey: StateKey) {
     setSelection((prev) => {
-      const scene = scenes[prev.sceneIndex]
-      // If no frame override is set yet, lock it to the entry node's frame so
-      // the URL captures what the user is looking at unambiguously.
-      const sceneFrame =
-        prev.sceneFrame ?? scene?.scene.nodes[prev.nodeId]?.frame ?? prev.sceneFrame
+      const scene = scenes.find((s) => s.name === prev.scene)
+      const sceneFrame = prev.sceneFrame ?? scene?.scene.nodes[prev.nodeId]?.frame
       return { ...prev, sceneFrame, sceneState: stateKey }
     })
   }
 
   function restartScene() {
-    const scene = scenes[selection.sceneIndex]
-    if (!scene) return
-    setSelection((prev) => ({
-      ...prev,
-      nodeId: scene.scene.initial,
-      sceneFrame: undefined,
-      sceneState: undefined,
-    }))
+    if (!activeScene) return
+    setSelection((prev) => ({ ...prev, nodeId: activeScene.scene.initial, sceneFrame: undefined, sceneState: undefined }))
   }
 
-  const isOverviewSurface =
-    selection.mode === 'canvas' || (selection.mode === 'scene' && sceneGraphOpen)
+  const setViewport = (viewport: FrameViewport) => setSelection((prev) => ({ ...prev, viewport }))
 
+  const isOverviewSurface = selection.mode === 'canvas' || (selection.mode === 'scene' && selection.overview)
+
+  // A15: Escape leaves an overview surface, unless something else used it
+  // (a popover, an input, an IME composition). Frame key events never reach
+  // this document.
   useEffect(() => {
     if (!isOverviewSurface) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return
-      if (selection.mode === 'canvas') {
-        setSelection((prev) => ({ ...prev, mode: 'frame' }))
-      } else if (selection.mode === 'scene' && sceneGraphOpen) {
-        setSceneGraphOpen(false)
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || isEditable(e.target)) return
+      if (selection.mode === 'canvas') setSelection((prev) => ({ ...prev, mode: 'frame' }))
+      else setOverview(false)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isOverviewSurface, selection.mode, sceneGraphOpen])
-  const activeFrame = registry[selection.frameIndex]
-  const activeScene = scenes[selection.sceneIndex]
-  const availableStates = activeFrame ? Object.keys(activeFrame.states) : []
-  const stateDescriptions = useMemo(() => {
-    if (!activeFrame) return undefined
-    return Object.fromEntries(
-      Object.entries(activeFrame.states).map(([k, s]) => [k, s.description]),
-    )
-  }, [activeFrame])
+  }, [isOverviewSurface, selection.mode, setOverview])
+
+  const stateDescriptions = useMemo(
+    () => activeFrame && Object.fromEntries(Object.entries(activeFrame.states).map(([k, s]) => [k, s.description])),
+    [activeFrame],
+  )
 
   let topBarTitle = ''
   let topBarSrTitle = 'Frames canvas'
@@ -370,52 +343,42 @@ export default function PreviewShell() {
     topBarSrTitle = ''
   } else if (selection.mode === 'scene' && activeScene) {
     topBarTitle = activeScene.name
-    topBarSrTitle = sceneGraphOpen ? ' scene overview' : ''
+    topBarSrTitle = selection.overview ? ' scene overview' : ''
   }
 
   let relevantVariantKeys: VariantKey[] = []
-  if (selection.mode === 'frame' && activeFrame) {
-    relevantVariantKeys = (activeFrame.variants ?? []) as readonly unknown[] as VariantKey[]
-  } else if (selection.mode === 'scene' && activeScene) {
-    relevantVariantKeys = sceneRelevantVariants(activeScene)
-  }
+  if (selection.mode === 'frame' && activeFrame) relevantVariantKeys = activeFrame.axes.filter((axis) => axis in variantAxes)
+  else if (selection.mode === 'scene' && activeScene) relevantVariantKeys = sceneRelevantVariants(activeScene, frames)
+  const viewport = selection.viewport ?? activeFrame?.viewport ?? 'auto'
+  const sceneViewport = selection.viewport ?? 'auto'
 
   return (
     <>
     <ScanStatus />
     <div className="atelier-ui flex h-screen overflow-hidden font-sans text-sm">
-      {/* Sidebar */}
       <aside aria-label="Workbench navigation" className="flex w-60 shrink-0 flex-col overflow-y-auto bg-gray-900 pt-4 pb-14">
         <div className="mb-4 px-4">
-          <span className="text-xs font-semibold uppercase tracking-widest text-gray-500">
-            Atelier
-          </span>
+          <span className="text-xs font-semibold uppercase tracking-widest text-gray-500">Atelier</span>
         </div>
+        <ProblemList manifest={manifest} sceneLoad={sceneLoad} />
 
         {scenes.length > 0 && (
           <div className="mb-4">
-            <p className="mb-1 px-4 text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
-              Scenes
-            </p>
+            <p className="mb-1 px-4 text-[11px] font-semibold uppercase tracking-wider text-indigo-400">Scenes</p>
             {Object.entries(sceneGroups).map(([category, entries]) => (
               <div key={category} className="mb-2">
                 {Object.keys(sceneGroups).length > 1 && (
-                  <p className="mb-0.5 px-4 text-[10px] uppercase tracking-wider text-gray-600">
-                    {category}
-                  </p>
+                  <p className="mb-0.5 px-4 text-[10px] uppercase tracking-wider text-gray-600">{category}</p>
                 )}
                 {entries.map((entry) => {
-                  const idx = scenes.indexOf(entry)
-                  const isActive = selection.mode === 'scene' && idx === selection.sceneIndex
+                  const isActive = selection.mode === 'scene' && entry.name === selection.scene
                   return (
                     <button
                       key={entry.name}
-                      onClick={() => selectScene(idx)}
+                      onClick={() => selectScene(entry)}
                       aria-current={isActive ? 'true' : undefined}
                       className={`w-full px-4 py-2 text-left text-sm transition-colors ${
-                        isActive
-                          ? 'bg-gray-800 font-medium text-white'
-                          : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
+                        isActive ? 'bg-gray-800 font-medium text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
                       }`}
                     >
                       {entry.name}
@@ -429,23 +392,16 @@ export default function PreviewShell() {
 
         {Object.entries(frameGroups).map(([category, entries]) => (
           <div key={category} className="mb-4">
-            <p className="mb-1 px-4 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              {category}
-            </p>
+            <p className="mb-1 px-4 text-[11px] font-semibold uppercase tracking-wider text-gray-500">{category}</p>
             {entries.map((entry) => {
-              const idx = registry.indexOf(entry)
-              const isActive =
-                idx === selection.frameIndex &&
-                (selection.mode === 'frame' || selection.mode === 'canvas')
+              const isActive = entry.name === selection.frame && (selection.mode === 'frame' || selection.mode === 'canvas')
               return (
                 <button
                   key={entry.name}
-                  onClick={() => selectFrame(idx)}
+                  onClick={() => selectFrame(entry)}
                   aria-current={isActive ? 'true' : undefined}
                   className={`w-full px-4 py-2 text-left text-sm transition-colors ${
-                    isActive
-                      ? 'bg-gray-800 font-medium text-white'
-                      : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
+                    isActive ? 'bg-gray-800 font-medium text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-gray-200'
                   }`}
                 >
                   {entry.name}
@@ -456,9 +412,7 @@ export default function PreviewShell() {
         ))}
       </aside>
 
-      {/* Main area */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Top bar */}
+      <main className="flex flex-1 flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-3">
           <span className="font-medium text-gray-800">
             {topBarTitle}
@@ -468,29 +422,25 @@ export default function PreviewShell() {
             {selection.mode === 'scene' ? (
               <button
                 type="button"
-                onClick={() => setSceneGraphOpen((open) => !open)}
-                aria-pressed={sceneGraphOpen}
-                aria-label={sceneGraphOpen ? 'Exit scene overview' : 'Scene overview'}
-                title={sceneGraphOpen ? 'Exit scene overview (Esc)' : 'Scene overview'}
+                onClick={() => setOverview(!selection.overview)}
+                aria-pressed={selection.overview}
+                aria-label={selection.overview ? 'Exit scene overview' : 'Scene overview'}
+                title={selection.overview ? 'Exit scene overview (Esc)' : 'Scene overview'}
                 className={`rounded-md p-1.5 transition-colors ${
-                  sceneGraphOpen
-                    ? 'bg-gray-900 text-white hover:bg-gray-800'
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
+                  selection.overview ? 'bg-gray-900 text-white hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
                 }`}
               >
-                {sceneGraphOpen ? <SingleIcon /> : <GraphIcon />}
+                {selection.overview ? <SingleIcon /> : <GraphIcon />}
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => setMode(selection.mode === 'canvas' ? 'frame' : 'canvas')}
+                onClick={() => setSelection((prev) => ({ ...prev, mode: prev.mode === 'canvas' ? 'frame' : 'canvas' }))}
                 aria-pressed={selection.mode === 'canvas'}
                 aria-label={selection.mode === 'canvas' ? 'Exit frames canvas' : 'Frames canvas'}
                 title={selection.mode === 'canvas' ? 'Exit frames canvas (Esc)' : 'Frames canvas'}
                 className={`rounded-md p-1.5 transition-colors ${
-                  selection.mode === 'canvas'
-                    ? 'bg-gray-900 text-white hover:bg-gray-800'
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
+                  selection.mode === 'canvas' ? 'bg-gray-900 text-white hover:bg-gray-800' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
                 }`}
               >
                 {selection.mode === 'canvas' ? <SingleIcon /> : <GridIcon />}
@@ -499,70 +449,67 @@ export default function PreviewShell() {
           </div>
         </div>
 
-        <div className="flex flex-1 overflow-hidden">
         <div className="flex flex-1 flex-col overflow-hidden">
+          {!isOverviewSurface && relevantVariantKeys.length > 0 && (
+            <VariantBar keys={relevantVariantKeys} values={variants} onChange={setVariants} />
+          )}
 
-        {/* Variant bar — only when at least one axis applies to the active live frame/scene */}
-        {!isOverviewSurface && relevantVariantKeys.length > 0 && (
-          <VariantBar
-            keys={relevantVariantKeys}
-            values={variants}
-            onChange={setVariants}
-          />
-        )}
+          {selection.mode === 'frame' && activeFrame && (
+            <>
+              <StateBar
+                states={Object.keys(activeFrame.states)}
+                activeState={selection.stateKey}
+                descriptions={stateDescriptions}
+                onChange={(stateKey) => setSelection((prev) => ({ ...prev, stateKey }))}
+              />
+              <ComponentCanvas
+                entry={activeFrame}
+                activeState={selection.stateKey}
+                variants={variants}
+                viewport={viewport}
+                onViewportChange={setViewport}
+              />
+            </>
+          )}
 
-        {selection.mode === 'frame' && activeFrame && (
-          <>
-            <StateBar
-              states={availableStates}
-              activeState={selection.stateKey}
-              descriptions={stateDescriptions}
-              onChange={setActiveState}
-            />
-            <ComponentCanvas
-              entry={activeFrame}
-              activeState={selection.stateKey}
+          {selection.mode === 'frame' && !activeFrame && (
+            <p className="m-auto text-gray-400">No frames registered.</p>
+          )}
+
+          {selection.mode === 'scene' && activeScene && selection.overview && (
+            <SceneGraph scene={activeScene} frames={frames} variants={variants} onNavigateNode={navigateNode} />
+          )}
+
+          {selection.mode === 'scene' && activeScene && !selection.overview && (
+            <SceneCanvas
+              scene={activeScene}
+              frames={frames}
+              currentNodeId={selection.nodeId}
+              displayedFrame={selection.sceneFrame}
+              displayedState={selection.sceneState}
               variants={variants}
+              viewport={sceneViewport}
+              onViewportChange={setViewport}
+              onDispatch={handleDispatch}
+              onStateChange={handleSceneStateChange}
+              onRestart={restartScene}
+              onNavigateNode={navigateNode}
             />
-          </>
-        )}
+          )}
 
-        {selection.mode === 'scene' && activeScene && sceneGraphOpen && (
-          <SceneGraph
-            scene={activeScene}
-            variants={variants}
-            onNavigateNode={navigateNode}
-          />
-        )}
-
-        {selection.mode === 'scene' && activeScene && !sceneGraphOpen && (
-          <SceneCanvas
-            scene={activeScene}
-            currentNodeId={selection.nodeId}
-            displayedFrame={selection.sceneFrame}
-            displayedState={selection.sceneState}
-            variants={variants}
-            onDispatch={handleDispatch}
-            onStateChange={handleSceneStateChange}
-            onRestart={restartScene}
-            onNavigateNode={navigateNode}
-          />
-        )}
-
-        {selection.mode === 'canvas' && (
-          <CanvasGrid
-            entries={registry}
-            variants={variants}
-            selectedFrameName={activeFrame?.name}
-            selectedStateKey={selection.stateKey}
-            focusRequest={canvasFocus}
-            onSelectFrame={handleCanvasSelectFrame}
-            onOpenFrame={handleCanvasOpenFrame}
-          />
-        )}
+          {selection.mode === 'canvas' && (
+            <CanvasGrid
+              entries={frames}
+              variants={variants}
+              selectedFrameName={activeFrame?.name}
+              selectedStateKey={selection.stateKey}
+              focusRequest={canvasFocus}
+              onSelectFrame={handleCanvasSelectFrame}
+              onOpenFrame={handleCanvasOpenFrame}
+            />
+          )}
         </div>
-        </div>
-      </div>
+      </main>
     </div>
     </>
   )

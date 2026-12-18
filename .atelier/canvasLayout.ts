@@ -1,4 +1,5 @@
-import type { RegistryEntry, StateKey } from './registry/types'
+import type { StateKey } from './registry/types'
+import type { FrameInfo } from './runtime/protocol'
 import { describeValue, variantAxes, type PartialVariants, type VariantKey, type VariantValues } from './variants'
 
 /**
@@ -48,7 +49,7 @@ export interface CanvasCell {
 }
 
 export interface CanvasSet {
-  entry: RegistryEntry
+  entry: FrameInfo
   /** Container box (dashed border), excluding the title above it. */
   x: number
   y: number
@@ -79,7 +80,7 @@ export function stateLabel(key: string): string {
   return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
-export function cellTaskKey(entry: RegistryEntry, stateKey: StateKey, variants: PartialVariants): string {
+export function cellTaskKey(entry: FrameInfo, stateKey: StateKey, variants: PartialVariants): string {
   const signature = Object.entries(variants)
     .map(([axis, value]) => `${axis}=${value}`)
     .join(',')
@@ -87,8 +88,8 @@ export function cellTaskKey(entry: RegistryEntry, stateKey: StateKey, variants: 
 }
 
 /** One row per combination of the frame's variant axes (capped), or a single row without axes. */
-export function variantRows(entry: RegistryEntry, maxRows: number = LAYOUT.maxRows): { rows: PartialVariants[]; omitted: number } {
-  const axes = ((entry.variants ?? []) as readonly VariantKey[]).filter((axis) => axis in variantAxes)
+export function variantRows(entry: FrameInfo, maxRows: number = LAYOUT.maxRows): { rows: PartialVariants[]; omitted: number } {
+  const axes = (entry.axes as readonly VariantKey[]).filter((axis) => axis in variantAxes)
   let combos: PartialVariants[] = [{}]
   for (const axis of axes) {
     const values = variantAxes[axis].values.map((v) => v.value)
@@ -103,7 +104,7 @@ function rowLabel(variants: PartialVariants): string {
     .join(' · ')
 }
 
-function layoutSet(entry: RegistryEntry, measure: (taskKey: string) => Size | undefined): Omit<CanvasSet, 'x' | 'y'> & { offsets: true } {
+function layoutSet(entry: FrameInfo, measure: (taskKey: string) => Size | undefined): Omit<CanvasSet, 'x' | 'y'> & { offsets: true } {
   const stateKeys = Object.keys(entry.states)
   const { rows, omitted } = variantRows(entry)
   const showRowLabels = rows.length > 1 || Object.keys(rows[0]).length > 0
@@ -169,7 +170,7 @@ interface SectionBlock {
   sets: CanvasSet[]
 }
 
-function layoutSection(category: string, group: readonly RegistryEntry[], measure: (taskKey: string) => Size | undefined): SectionBlock {
+function layoutSection(category: string, group: readonly FrameInfo[], measure: (taskKey: string) => Size | undefined): SectionBlock {
   const sets: CanvasSet[] = []
   let rowTop: number = LAYOUT.sectionTitle
   let cursorX = 0
@@ -206,8 +207,8 @@ function offset(set: CanvasSet, dx: number, dy: number): CanvasSet {
  * page. The wrap width aims for a landscape canvas (about 16:10) so the
  * initial zoom-to-fit stays readable instead of producing one tall column.
  */
-export function layoutCanvas(entries: readonly RegistryEntry[], measure: (taskKey: string) => Size | undefined): CanvasLayout {
-  const byCategory = new Map<string, RegistryEntry[]>()
+export function layoutCanvas(entries: readonly FrameInfo[], measure: (taskKey: string) => Size | undefined): CanvasLayout {
+  const byCategory = new Map<string, FrameInfo[]>()
   for (const entry of entries) {
     const list = byCategory.get(entry.category) ?? []
     list.push(entry)

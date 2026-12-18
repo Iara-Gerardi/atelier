@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { SceneDef } from './registry/types'
+vi.mock('./variants', () => import('./testing/variantsMock'))
+
 import { gateVariantKeys, sceneVariantKeys } from './sceneVariants'
 
 const noFrameVariants = () => undefined

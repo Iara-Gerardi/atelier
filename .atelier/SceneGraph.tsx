@@ -1,12 +1,14 @@
 import { useMemo } from 'react'
-import { registry } from './registry'
-import type { RegistryEntry, SceneEntry, SceneNode, StateKey } from './registry/types'
+import type { SceneEntry, SceneNode, StateKey } from './registry/types'
+import type { FrameInfo } from './runtime/protocol'
+import FrozenThumb from './host/FrozenThumb'
 import type { VariantKey, VariantValues } from './variants'
 import FigmaCanvas from './FigmaCanvas'
 import { useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
 
 interface SceneGraphProps {
   scene: SceneEntry
+  frames: readonly FrameInfo[]
   variants: VariantValues
   /** Navigate the live scene to a node (clears any outcome override). */
   onNavigateNode: (nodeId: string) => void
@@ -50,7 +52,7 @@ const PLACEHOLDER_H = 180
 function passesGate(node: SceneNode, variants: VariantValues): boolean {
   if (!node.gate) return true
   try {
-    return node.gate({ variants })
+    return node.gate({ variants } as Parameters<NonNullable<SceneNode["gate"]>>[0])
   } catch {
     return false
   }
@@ -165,28 +167,28 @@ function buildGraph(
 }
 
 function visibleVariantsFor(
-  entry: RegistryEntry | undefined,
+  entry: FrameInfo | undefined,
   variants: VariantValues,
 ): Partial<VariantValues> {
-  const keys = (entry?.variants ?? []) as readonly VariantKey[]
+  const keys = (entry?.axes ?? []) as readonly VariantKey[]
   return Object.fromEntries(keys.map((k) => [k, variants[k]])) as Partial<VariantValues>
 }
 
 function serializeVisibleVariants(
-  entry: RegistryEntry | undefined,
+  entry: FrameInfo | undefined,
   variants: VariantValues,
 ): string {
-  const keys = (entry?.variants ?? []) as readonly VariantKey[]
+  const keys = (entry?.axes ?? []) as readonly VariantKey[]
   return keys.map((k) => `${k}=${variants[k]}`).join(',')
 }
 
-export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGraphProps) {
+export default function SceneGraph({ scene, frames, variants, onNavigateNode }: SceneGraphProps) {
   const { screens, edges } = useMemo(() => buildGraph(scene, variants), [scene, variants])
 
   const tasks: SnapshotTask[] = useMemo(() => {
     const out: SnapshotTask[] = []
     for (const screen of screens) {
-      const entry = registry.find((e) => e.name === screen.frame)
+      const entry = frames.find((e) => e.name === screen.frame)
       const stateObj =
         entry?.states[screen.state] ??
         (entry ? entry.states[Object.keys(entry.states)[0]] : undefined)
@@ -199,7 +201,7 @@ export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGra
       })
     }
     return out
-  }, [screens, variants])
+  }, [screens, variants, frames])
 
   const { snapshots, stage } = useFrozenSnapshots(tasks)
 
@@ -214,7 +216,7 @@ export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGra
     }
 
     const sizeOf = (s: Screen) => {
-      const entry = registry.find((e) => e.name === s.frame)
+      const entry = frames.find((e) => e.name === s.frame)
       const vSig = serializeVisibleVariants(entry, variants)
       const taskKey = `scene-screen::${s.frame}::${s.state}::${vSig}`
       const snap = snapshots[taskKey]
@@ -475,11 +477,7 @@ export default function SceneGraph({ scene, variants, onNavigateNode }: SceneGra
                 }`}
               >
                 {snap ? (
-                  <div
-                    data-atelier-preview data-atelier-frozen="" inert
-                    className="pointer-events-none"
-                    dangerouslySetInnerHTML={{ __html: snap.html }}
-                  />
+                  <FrozenThumb html={snap.html} />
                 ) : (
                   <div
                     style={{ width: screen.width, height: screen.height }}

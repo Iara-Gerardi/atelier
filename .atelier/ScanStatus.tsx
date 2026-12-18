@@ -23,6 +23,18 @@ export default function ScanStatus() {
   const [status, setStatus] = useState<Status | null>(null)
   const [open, setOpen] = useState(false)
 
+  // Escape closes the popover first; the shell ignores an Escape already handled.
+  useEffect(() => {
+    if (!open) return
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      setOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [open])
+
   useEffect(() => {
     let alive = true
     fetch('/api/atelier-scan')

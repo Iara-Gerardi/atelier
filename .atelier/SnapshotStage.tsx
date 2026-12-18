@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import type { Root } from 'react-dom/client'
 import { ErrorBoundary, type FallbackProps } from 'react-error-boundary'
 import { registry } from './registry'
+import { defaultVariants } from './variants'
 import type { SnapshotTask, FrozenSnapshot, StageWindow } from './SnapshotRenderer'
 
 function SnapshotErrorFallback({ error }: FallbackProps) {
@@ -61,7 +62,7 @@ function RenderTask({ task }: { task: SnapshotTask }) {
   const entry = registry.find(item => item.name === task.frame)
   if (!entry) throw new Error('Unknown frame: ' + task.frame)
   const state = entry.states[task.state] ?? Object.values(entry.states)[0]
-  return state.render({ variants: task.variants })
+  return state.render({ variants: { ...defaultVariants, ...task.variants } as never })
 }
 
 function snapshot(slot: HTMLElement): FrozenSnapshot {
@@ -97,7 +98,24 @@ function snapshot(slot: HTMLElement): FrozenSnapshot {
   if (!clone.innerHTML.trim() || (!painted && !slot.innerText.trim()) || !width || !height) {
     return { html: 'No visible output · check props or provider', width: 320, height: 48 }
   }
-  return { html: clone.innerHTML, width: Math.max(40, width), height: Math.max(24, height) }
+  return { html: clone.innerHTML, width: Math.max(40, width), height: Math.max(24, height), css: collectCss() }
+}
+
+/**
+ * The stage's stylesheets as text (host CSS, CSS-in-JS injected at runtime,
+ * fonts shims). Thumbnails render in shadow roots that adopt it, so host CSS
+ * never applies to the workbench document (A1).
+ */
+function collectCss(): string {
+  const parts: string[] = []
+  for (const sheet of document.styleSheets) {
+    try {
+      for (const rule of sheet.cssRules) parts.push(rule.cssText)
+    } catch {
+      // Cross-origin stylesheet: unreadable, skipped.
+    }
+  }
+  return parts.join('\n')
 }
 
 // Same-origin isolation for trusted project code. React, effects, body portals

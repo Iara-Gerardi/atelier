@@ -34,6 +34,9 @@ function shimAliases() {
     { find: /^next\/link$/, replacement: path.join(SHIMS_DIR, 'next-link.tsx') },
     { find: /^next\/image$/, replacement: path.join(SHIMS_DIR, 'next-image.tsx') },
     { find: /^next\/headers$/, replacement: path.join(SHIMS_DIR, 'next-headers.ts') },
+    { find: /^next\/cache$/, replacement: path.join(SHIMS_DIR, 'next-cache.ts') },
+    { find: /^next-intl\/server$/, replacement: path.join(SHIMS_DIR, 'next-intl-server.ts') },
+    { find: /^server-only$/, replacement: path.join(SHIMS_DIR, 'server-only.ts') },
   ]
 }
 
