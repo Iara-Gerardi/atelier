@@ -18,7 +18,7 @@ The slug is a stable kebab-case ID matching its directory. Each entry has a repo
 Optional fields:
 
 - `exclude`: entries shaped like `{ file, symbol? }` that bound graph traversal.
-- `scenes`: existing `.atelier/scenes/*.scene.tsx` paths describing this feature's flow.
+- `scenes`: existing `atelier/scenes/*.scene.tsx` paths describing this feature's flow.
 
 A short scope paragraph may follow the frontmatter. The schema is defined in `ai/tools/project-graph/catalog.ts`; no additional metadata fields are accepted. Frame lists, dependency inventories, and duplicate flow diagrams are not maintained manually. Scene files remain the canonical screen-flow specification; imports do not imply navigation.
 

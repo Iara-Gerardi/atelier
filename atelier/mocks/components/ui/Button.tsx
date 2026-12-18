@@ -2,52 +2,21 @@ import {
   useEffect,
   useRef,
   useState,
-  type ButtonHTMLAttributes,
+  type ComponentProps,
   type MouseEvent,
 } from "react";
 import { useSceneOutcome } from "@iaragerardi/atelier/scene";
 import type { Outcome } from "@iaragerardi/atelier/types";
+// A mock may import the module it replaces: the preview resolves this one import to the real Button.
+import { Button as RealButton } from "../../../../components/ui/Button";
 
-type Variant = "primary" | "secondary" | "ghost";
-type Size = "sm" | "md";
+type ButtonProps = ComponentProps<typeof RealButton>;
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: Variant;
-  size?: Size;
-}
-
-// Keep these in sync with components/ui/Button.tsx. We intentionally do NOT
-// `import { Button } from '../../../../components/ui/Button'` here because the
-// Vite alias `^.*/components/ui/Button$` matches relative paths as well as
-// `@/`-prefixed ones, which would re-route the import back into this file and
-// recurse forever. Inlining the styling keeps the mock self-contained.
-const variantClasses: Record<Variant, string> = {
-  primary: "bg-indigo-600 text-white border-transparent hover:bg-indigo-700",
-  secondary: "bg-white text-gray-700 border-gray-200 hover:bg-gray-50",
-  ghost: "bg-transparent text-gray-600 border-transparent hover:bg-gray-100",
-};
-
-const sizeClasses: Record<Size, string> = {
+// The split face keeps the real Button's sizing.
+const sizeClasses: Record<NonNullable<ButtonProps["size"]>, string> = {
   sm: "px-3 py-1.5 text-xs",
   md: "px-4 py-2 text-sm",
 };
-
-function RealButton({
-  variant = "primary",
-  size = "md",
-  className = "",
-  children,
-  ...props
-}: ButtonProps) {
-  return (
-    <button
-      className={`inline-flex items-center justify-center rounded-lg border font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
-      {...props}
-    >
-      {children}
-    </button>
-  );
-}
 
 /**
  * Decides whether a Button instance should be the inline scene-action surface.

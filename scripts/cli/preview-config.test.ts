@@ -21,6 +21,8 @@ beforeAll(async () => {
   put('tsconfig.json', JSON.stringify({ compilerOptions: { jsx: 'preserve', moduleResolution: 'bundler', baseUrl: '.', paths: { '~/*': ['./src/*'] } } }))
   put('src/components/Card.tsx', 'export function Card() { return null }')
   put('src/lib/format.ts', 'export const format = (value: string) => value')
+  put('src/lib/money.ts', 'export const money = (value: number) => String(value)')
+  put('src/atelier/mocks/lib/money.ts', "import { money as real } from '../../../lib/money'\nexport const money = (value: number) => real(value) + ' EUR'\n")
   put('src/atelier/variants.ts', "export const variantAxes = { locale: { label: 'Locale', description: '', default: 'en', values: [{ value: 'en', label: 'English', description: '' }] } } as const\n")
   previousRoot = process.env.ATELIER_ROOT
   process.env.ATELIER_ROOT = root
@@ -42,6 +44,17 @@ afterAll(async () => {
 })
 
 describe('preview Vite config', () => {
+  it('a mirrored mock replaces the module everywhere except inside the mock, which can wrap the real one', async () => {
+    const mock = path.join(root, 'src/atelier/mocks/lib/money.ts')
+    const real = path.join(root, 'src/lib/money.ts')
+    const card = path.join(root, 'src/components/Card.tsx')
+    expect((await server.pluginContainer.resolveId('~/lib/money', card))?.id).toBe(mock)
+    expect((await server.pluginContainer.resolveId('../lib/money', card))?.id).toBe(mock)
+    expect((await server.pluginContainer.resolveId('../../../lib/money', mock))?.id).toBe(real)
+    const code = (await server.transformRequest('/@fs/' + mock.replaceAll('\\', '/')))?.code ?? ''
+    expect(code).toContain('/src/lib/money.ts')
+  })
+
   it("resolves the workbench's ./variants to the project's atelier/variants.ts (C2)", async () => {
     const importer = path.join(WORKBENCH, 'VariantBar.tsx')
     const resolved = await server.pluginContainer.resolveId('./variants', importer)

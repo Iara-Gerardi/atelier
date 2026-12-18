@@ -31,6 +31,17 @@ function fixture() {
 }
 
 describe('directed project graph', () => {
+  it('a route outside every feature is a note until the project has feature contracts, then a warning', () => {
+    const { root, put } = fixture()
+    put('app/other/page.tsx', 'export default function Page() { return <p/> }')
+    const withCatalog = scanProject(root).findings.find(f => f.code === 'unclassified-entry' && f.file === 'app/other/page.tsx')
+    expect(withCatalog?.severity).toBe('warning')
+    rmSync(path.join(root, 'features'), { recursive: true })
+    const without = scanProject(root).findings.filter(f => f.code === 'unclassified-entry')
+    expect(without.length).toBeGreaterThan(0)
+    expect(without.every(f => f.severity === 'info' && !/rediscover/.test(f.message))).toBe(true)
+  })
+
   it('derives usages from render/call paths, resolves barrels and does not propagate through type imports or unused exports', () => {
     const { root } = fixture()
     const graph = scanProject(root)

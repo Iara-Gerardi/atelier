@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Plugin } from 'vite'
-import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
+import { buildAliases, mockResolver, resolveConfig, writeTsconfigPaths } from './.atelier/config'
 import { loadAtelierConfig } from './.atelier/config/load'
 import { frameVersionsPlugin } from './.atelier/config/frame-versions'
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
@@ -76,6 +76,23 @@ function envDefine(
  * Keep `.atelier/tsconfig.json` `paths` in sync with the mirrored mocks on
  * every preview start, so `tsc` resolves imports exactly like the preview.
  */
+/**
+ * Mirrored mocks replace the real module everywhere in the preview, except in
+ * the mock itself, which may import and wrap the real module. Runs after the
+ * prefix aliases, so `@/lib/api` arrives here as an absolute path.
+ */
+function mocksPlugin(atelier: ReturnType<typeof resolveConfig>): Plugin {
+  const resolveMock = mockResolver(atelier)
+  return {
+    name: 'atelier-mocks',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (id.startsWith('\0') || /^[\w-]+:/.test(id)) return
+      return resolveMock(id, importer)
+    },
+  }
+}
+
 function tsconfigSyncPlugin(atelier: ReturnType<typeof resolveConfig>): Plugin {
   return {
     name: 'atelier-tsconfig-sync',
@@ -251,6 +268,7 @@ export default defineConfig(async (env) => {
   return {
     root,
     plugins: [
+      mocksPlugin(atelier),
       atelier.nextShims && nextFontsPlugin(),
       workbenchPlugin(root, installed, atelier.globalCss),
       renderCoveragePlugin(root), scanOnChangePlugin(root, scanOnChange), react(),

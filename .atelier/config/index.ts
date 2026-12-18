@@ -166,20 +166,24 @@ export function scanMocks(mocksDir: string): MockEntry[] {
 }
 
 /**
- * Build Vite `resolve.alias` entries from the resolved config: one regex alias
- * per mirrored mock (evaluated first so they win over the generic prefix
- * aliases), then one string alias per configured prefix. Throws if two mocks
- * resolve to the same module path.
+ * Vite `resolve.alias` entries for the configured import prefixes (`@`, `~`, …).
+ * Mirrored mocks are resolved by {@link mockResolver}, after these aliases.
  */
-export function buildAliases(config: ResolvedAtelierConfig): Array<{
-  find: string | RegExp
-  replacement: string
-}> {
-  const mocks = scanMocks(config.mocksDir)
-  const seen = new Map<string, string>()
-  const aliases: Array<{ find: string | RegExp; replacement: string }> = []
+export function buildAliases(config: ResolvedAtelierConfig): Array<{ find: string; replacement: string }> {
+  return Object.entries(config.alias).map(([prefix, target]) => ({ find: prefix, replacement: target }))
+}
 
-  for (const mock of mocks) {
+/**
+ * Maps an import to its mirrored mock: a mock at `<mocksDir>/lib/api.ts`
+ * replaces every import whose path ends in `/lib/api` (`@/lib/api` after the
+ * prefix alias, `../lib/api`, …). The mock itself is the one importer that
+ * gets the real module, so a mock can wrap what it replaces. Throws if two
+ * mocks map to the same module path.
+ */
+export function mockResolver(config: ResolvedAtelierConfig): (id: string, importer: string | undefined) => string | undefined {
+  const seen = new Map<string, string>()
+  const mocks: { pattern: RegExp; absPath: string }[] = []
+  for (const mock of scanMocks(config.mocksDir)) {
     const prior = seen.get(mock.modulePath)
     if (prior) {
       throw new Error(
@@ -188,17 +192,15 @@ export function buildAliases(config: ResolvedAtelierConfig): Array<{
       )
     }
     seen.set(mock.modulePath, mock.absPath)
-    aliases.push({
-      find: new RegExp(`^.*/${escapeRegExp(mock.modulePath)}$`),
-      replacement: mock.absPath,
-    })
+    mocks.push({ pattern: new RegExp(`^.*/${escapeRegExp(mock.modulePath)}$`), absPath: mock.absPath })
   }
-
-  for (const [prefix, target] of Object.entries(config.alias)) {
-    aliases.push({ find: prefix, replacement: target })
+  const normal = (file: string) => path.normalize(file.replace(/[?#].*$/, ''))
+  return (id, importer) => {
+    const mock = mocks.find((entry) => entry.pattern.test(id.replace(/\\/g, '/')))
+    if (!mock) return undefined
+    if (importer && normal(importer) === normal(mock.absPath)) return undefined
+    return mock.absPath
   }
-
-  return aliases
 }
 
 function toRootRelative(root: string, abs: string): string {

@@ -340,7 +340,11 @@ export function scanProject(rootDir = process.cwd(), skipPreviews = false, inspe
     }
   }
   for (const file of sourcePaths.filter(f => /^(?:src\/)?app\/(?:.*\/)?page\.[jt]sx?$/.test(f))) {
-    if (!classified.has(fileId(file)) && !(nodesByFile().get(file) ?? []).some(n => classified.has(n.id))) warn('unclassified-entry', file, 'Route has no declared feature entry. Extend the catalog; do not rediscover existing features.')
+    if (!classified.has(fileId(file)) && !(nodesByFile().get(file) ?? []).some(n => classified.has(n.id))) warn('unclassified-entry', file,
+      catalog.features.length
+        ? 'This route is not reached from any feature contract. Add it to the entries of the feature it belongs to (features/<slug>/index.md).'
+        : 'No feature contracts yet, so this route belongs to no feature. Optional: describe features in features/<slug>/index.md (see `atelier catalog`).',
+      catalog.features.length ? 'warning' : 'info')
   }
   for (const frame of frames) if (!usages.some(u => u.frame === frame.id)) warn('unclassified-frame', frame.file, `${frame.name} has no path from a feature entry. Shared or preview-only frames may remain unclassified.`, 'info')
   const branches = Object.entries(sources).filter(([file]) => /^(?:src\/)?(?:components|app)\/.*\.[jt]sx$/.test(file)).flatMap(([file, source]) => analyzeBranches(source, file))
