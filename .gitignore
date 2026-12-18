@@ -12,7 +12,7 @@
 
 # testing
 /coverage
-/dist/preview/
+/dist/
 /atelier/generated/
 /atelier/coverage/
 /.atelier/generated/
