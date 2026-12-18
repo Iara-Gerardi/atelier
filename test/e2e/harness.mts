@@ -55,7 +55,7 @@ export async function startWorkbench(options: { root?: string; crossOriginFrames
   await server.listen()
   const address = server.httpServer!.address() as { port: number }
   const url = `http://${options.crossOriginFrames ? 'localhost' : '127.0.0.1'}:${address.port}/.atelier/index.html`
-  const browser = await chromium.launch({ executablePath: CHROMIUM })
+  const browser = await chromium.launch({ executablePath: CHROMIUM, args: ['--disable-background-networking', '--disable-component-update', '--no-default-browser-check'] })
   return {
     url, server, browser, backendHits,
     async open(query, openOptions = {}) {
