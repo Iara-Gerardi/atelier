@@ -144,10 +144,11 @@ export function Button(props: ButtonProps) {
           type="button"
           disabled={disabled}
           onClick={fire(primary.id)}
-          title={primary.description}
+          title={`Scene outcome: ${primary.id} — ${primary.description}`}
+          data-atelier-outcome={primary.id}
           className={`inline-flex items-center justify-center bg-indigo-600 font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 ${sizing}`}
         >
-          Go to {primary.id}
+          {props.children}
         </button>
         <button
           type="button"

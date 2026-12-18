@@ -5,6 +5,27 @@ export interface FrozenSnapshot {
   html: string
   width: number
   height: number
+  /** Stage stylesheet text at capture time; moved into the shared thumbnail sheet. */
+  css?: string
+}
+
+let hostCss = ''
+let hostSheet: CSSStyleSheet | null = null
+
+/**
+ * One constructed stylesheet with the host's CSS as captured by the stage,
+ * adopted by every thumbnail's shadow root (see `host/FrozenThumb.tsx`).
+ */
+export function thumbnailSheet(): CSSStyleSheet {
+  hostSheet ??= new CSSStyleSheet()
+  return hostSheet
+}
+
+function updateHostCss(css: string | undefined) {
+  if (!css || css === hostCss) return
+  hostCss = css
+  // Shadow roots do not match :root or body; map them to :host so theme variables apply.
+  thumbnailSheet().replaceSync(css.replace(/(^|[\s,}])(:root|html|body)(?=[\s,{.:[])/g, '$1:host'))
 }
 
 export interface SnapshotTask {
@@ -72,7 +93,8 @@ export function useFrozenSnapshots(tasks: readonly SnapshotTask[]): {
     const finish = (snap: FrozenSnapshot) => {
       if (finished) return
       finished = true
-      snapshotCache.set(cacheKey(task.key), snap)
+      updateHostCss(snap.css)
+      snapshotCache.set(cacheKey(task.key), { html: snap.html, width: snap.width, height: snap.height })
       bump(n => n + 1)
     }
     const fail = () => {

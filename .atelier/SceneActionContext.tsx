@@ -2,44 +2,35 @@ import { createContext, useContext } from 'react'
 import type { Outcome } from './registry/types'
 
 /**
- * Bridges a scene's active node to whatever component inside the rendered
- * frame wants to expose the node's outcomes (today: the mocked
- * `@/components/ui/Button`). The provider is mounted exclusively by
- * `SceneCanvas` — standalone frame mode never wraps the tree, so consumers
- * receive `null` and fall back to their non-scene behavior.
+ * Bridges a scene's active node to components inside the frame document that
+ * expose its outcomes (today: the mocked `@/components/ui/Button`). The frame
+ * runtime provides it from the bridge only when the frame renders as a scene
+ * node; standalone frames get `null` and keep their normal behavior.
  */
 export interface SceneActionContextValue {
-  /** Current node's outcomes, in declaration order. */
+  /** Outcomes of the node, in declaration order (frame transitions only). */
   outcomes: Outcome[]
-  /**
-   * Triggered when the user clicks a mocked-button face. Applies the
-   * outcome's `set` to variants and navigates to its (frame, state).
-   */
+  /** Ask the workbench to dispatch an outcome by id. */
   dispatch: (outcomeId: string) => void
   /**
-   * Dispatch the outcome whose `href` matches `target` (exact match first,
-   * then prefix). Used by the `next/navigation` and `next/link` shims so a
-   * component's real `router.push('/x')` / `<Link href="/x">` drives the scene
-   * without importing anything Atelier-specific. Returns `true` when an
-   * outcome matched and was dispatched.
+   * Report a navigation to `target`; the workbench dispatches the outcome
+   * whose `href` matches, or logs why none did. Returns `true` when the
+   * navigation was handed to the workbench (`false` when it only changed the
+   * frame's own query or hash). The `next/link` and `next/navigation` shims
+   * already do this for `<Link>` and `router.push/replace`.
    */
   dispatchByHref: (target: string) => boolean
 }
 
 export const SceneActionContext = createContext<SceneActionContextValue | null>(null)
 
-/**
- * Returns the active scene action handle, or `null` when not rendered inside
- * a scene. Components that branch on scene-vs-standalone should check for
- * `null` first and pass through to their normal behavior.
- */
+/** The active scene action handle, or `null` outside a scene. */
 export function useSceneAction(): SceneActionContextValue | null {
   return useContext(SceneActionContext)
 }
 
 /**
- * Public alias of {@link useSceneAction} for component/shim code that wants to
- * drive scene outcomes directly (e.g. dispatching an `auto` outcome from an
- * effect when a mocked promise resolves, or matching a navigation `href`).
+ * Public alias of {@link useSceneAction}, e.g. to dispatch an `auto` outcome
+ * from an effect when a mocked promise settles.
  */
 export const useSceneOutcome = useSceneAction

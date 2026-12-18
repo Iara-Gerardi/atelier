@@ -1,11 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import type { RegistryEntry } from './registry/types'
+import { describe, expect, it, vi } from 'vitest'
+import type { FrameInfo } from './runtime/protocol'
+vi.mock('./variants', () => import('../test/helpers/variantsMock'))
+
 import { cellTaskKey, layoutCanvas, LAYOUT, variantRows } from './canvasLayout'
 
-const render = () => null
-const button: RegistryEntry = { name: 'Button', category: 'UI', states: { primary: { render }, secondary: { render }, disabled: { render } } }
-const form = { name: 'Form', category: 'Forms', variants: ['auth'], states: { idle: { render }, error: { render } } } as unknown as RegistryEntry
-const badge: RegistryEntry = { name: 'Badge', category: 'UI', states: { default: { render } } }
+const frame = (name: string, category: string, states: string[], axes: string[] = []): FrameInfo => ({
+  name, category, tags: [], variants: axes, axes, file: `${name}.frame.tsx`,
+  states: Object.fromEntries(states.map((state) => [state, {}])),
+})
+const button = frame('Button', 'UI', ['primary', 'secondary', 'disabled'])
+const form = frame('Form', 'Forms', ['idle', 'error'], ['auth'])
+const badge = frame('Badge', 'UI', ['default'])
 
 describe('frames canvas layout', () => {
   it('puts every state of a frame in one set, one column per state', () => {

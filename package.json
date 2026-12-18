@@ -74,7 +74,8 @@
     "typecheck": "tsc --noEmit -p .atelier/tsconfig.json && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.vite.json",
     "test": "vitest run ai/tools .atelier scripts",
     "test:graph": "vitest run ai/tools/project-graph",
-    "test:pack": "node test/pack/pack-smoke.mjs ."
+    "test:pack": "node test/pack/pack-smoke.mjs .",
+    "test:e2e": "node --import tsx --test --test-concurrency=1 --test-reporter=spec test/e2e/*.e2e.mts"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^6.0.1",

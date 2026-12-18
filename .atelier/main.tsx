@@ -1,21 +1,8 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import './workbench.css'
-// The host's global stylesheet comes second, so its theme wins inside frames.
-import 'atelier:styles'
+// The workbench shell and the documents that run project code share this
+// entry. Nothing is imported statically: each branch loads only what its
+// document needs, and project-code documents install their guards first.
+const params = new URLSearchParams(location.search)
+const runsProjectCode = ['atelier-frame', 'atelier-manifest', 'atelier-stage'].some((mode) => params.has(mode))
 
-const root = createRoot(document.getElementById('root')!)
-if (window.parent !== window && location.search === '?atelier-stage') {
-  import('./SnapshotStage').then(({ installStage }) => installStage(root))
-} else import('./PreviewShell').then(({ default: PreviewShell }) => {
-  root.render(<StrictMode><PreviewShell /></StrictMode>)
-}).catch(error => {
-  console.error(error)
-  root.render(
-    <main role="alert">
-      <h1>Atelier could not load the preview</h1>
-      <pre>{String(error)}</pre>
-      <button onClick={() => location.reload()}>Retry</button>
-    </main>,
-  )
-})
+if (runsProjectCode) void import('./runtime/document').then(({ startDocument }) => startDocument())
+else void import('./shell').then(({ startShell }) => startShell())

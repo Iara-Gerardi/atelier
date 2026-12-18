@@ -149,13 +149,17 @@ export default function FigmaCanvas({
   }, [readyToFit, contentWidth, contentHeight, fitKey, fitAll, fitRetry])
 
   useEffect(() => {
+    // A16: Space pans only when the pointer is over the canvas or the canvas
+    // has focus, and never steals Space from buttons, links or editors.
     function onKeyDown(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
-      if (e.code === 'Space') {
-        e.preventDefault()
-        setSpaceHeld(true)
-      }
+      if (e.code !== 'Space') return
+      const target = e.target as HTMLElement | null
+      if (target?.closest('input, select, textarea, button, a, [role=button], [contenteditable=""], [contenteditable="true"]')) return
+      const vp = viewportRef.current
+      const inside = vp && (vp.matches(':hover') || vp.contains(document.activeElement))
+      if (!inside) return
+      e.preventDefault()
+      setSpaceHeld(true)
     }
     function onKeyUp(e: KeyboardEvent) {
       if (e.code === 'Space') setSpaceHeld(false)

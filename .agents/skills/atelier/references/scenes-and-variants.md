@@ -187,7 +187,7 @@ Atelier ships a Vite alias that swaps `@/components/ui/Button` with a scene-awar
 
 **Inside scenes (at the entry frame)**: when the button is a submit (`type="submit"`) or has the default/primary variant, it renders a split-button dropdown:
 
-- The primary face is labelled **"Go to <outcome.id>"** for the outcome marked `default: true` (or the first outcome if none marked). The component's original `children` text is replaced — the only thing the primary face says in scene mode is the outcome destination.
+- The primary face keeps the component's own `children` (its real label) and fires the outcome marked `default: true` (or the first outcome if none is marked). Its tooltip and `data-atelier-outcome` name that outcome; the caret menu lists every outcome as **"Go to <outcome.id>"**.
 - The caret opens a menu listing every outcome as **"Go to <id>"** with its `description` as the subtitle and the target frame@state as a small hint.
 - Clicking any menu item dispatches that outcome immediately. Form submission is prevented — the outcome IS the result.
 - Outcomes whose `frame` matches the currently rendered frame are filtered out defensively (they'd be no-ops; intra-frame state changes belong on the StateBar).

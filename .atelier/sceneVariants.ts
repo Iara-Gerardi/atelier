@@ -31,7 +31,7 @@ export function gateVariantKeys(gate: NonNullable<SceneNode['gate']>): VariantKe
       },
     })
     try {
-      gate({ variants: recorder })
+      gate({ variants: recorder } as Parameters<typeof gate>[0])
     } catch {
       // A throwing gate is treated as failing at runtime; the reads so far still count.
     }

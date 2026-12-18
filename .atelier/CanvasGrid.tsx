@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react'
-import type { RegistryEntry, StateKey } from '@/.atelier/registry/types'
+import type { StateKey } from '@/.atelier/registry/types'
+import type { FrameInfo } from './runtime/protocol'
+import FrozenThumb from './host/FrozenThumb'
 import type { PartialVariants, VariantValues } from './variants'
 import FigmaCanvas, { type CanvasRect, type FigmaCanvasHandle } from './FigmaCanvas'
 import { useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
 import { cellTaskKey, layoutCanvas, LAYOUT, variantRows, type CanvasSet } from './canvasLayout'
 
 interface CanvasGridProps {
-  entries: RegistryEntry[]
+  entries: FrameInfo[]
   /** Current global variant values; the selected cell is the one in the matching row. */
   variants: VariantValues
   selectedFrameName?: string
@@ -213,11 +215,19 @@ function ComponentSet({ set, snapshots, selected, selectedStateKey, variants, on
           selectedStateKey === cell.stateKey &&
           Object.entries(cell.variants).every(([axis, value]) => variants[axis as keyof VariantValues] === value)
         return (
-          <div
+          <button
+            type="button"
             key={cell.taskKey}
+            aria-label={[entry.name, cell.stateKey, ...Object.values(cell.variants)].join(' · ')}
+            aria-pressed={isSelected}
             onClick={() => onSelectFrame?.(entry.name, cell.stateKey, cell.variants)}
             onDoubleClick={() => onOpenFrame?.(entry.name, cell.stateKey, cell.variants)}
-            title={`${entry.name} · ${cell.stateKey} — double-click to open`}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return
+              event.preventDefault()
+              onOpenFrame?.(entry.name, cell.stateKey, cell.variants)
+            }}
+            title={`${entry.name} · ${cell.stateKey} — Enter or double-click to open`}
             style={{
               position: 'absolute',
               left: cell.x,
@@ -227,14 +237,14 @@ function ComponentSet({ set, snapshots, selected, selectedStateKey, variants, on
               outline: isSelected ? `2px solid ${SELECT_COLOR}` : undefined,
               outlineOffset: 4,
             }}
-            className={isSelected ? '' : 'hover:outline hover:outline-1 hover:outline-offset-4 hover:outline-[#0d99ff]/60'}
+            className={`block p-0 text-left ${isSelected ? '' : 'hover:outline hover:outline-1 hover:outline-offset-4 hover:outline-[#0d99ff]/60'}`}
           >
             {snap ? (
-              <div data-atelier-preview data-atelier-frozen="" inert className="pointer-events-none" dangerouslySetInnerHTML={{ __html: snap.html }} />
+              <FrozenThumb html={snap.html} />
             ) : (
               <div style={{ width: cell.width, height: cell.height }} className="animate-pulse rounded-lg bg-gray-200/70" />
             )}
-          </div>
+          </button>
         )
       })}
 
