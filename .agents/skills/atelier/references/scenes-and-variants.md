@@ -96,7 +96,7 @@ A scene is a small typed graph of `nodes`. Each node renders a `(frame, state)` 
 - `outcomes` — frame-to-frame transitions triggered by the primary user action on this screen.
 - `gate` + `fallback` — access control; when the gate fails, the scene renders a fallback node's frame inline.
 
-There is no transition graph in v3. Outcomes don't change the active node; they change the rendered `(frame, state)`. The only way to change nodes is the gate redirect (and the user picking a scene from the sidebar).
+A dispatched outcome moves the scene to its **target node**: `to` when set, otherwise the node whose id equals the outcome id and shows the outcome's frame, otherwise the only node showing the outcome's `frame` and `state` (or just its `frame`). The target node's outcomes apply next, so a hand-written A → B → C scene advances step by step whatever its category. Without a target node the scene stays on its node and only shows the outcome's `(frame, state)`. The **Scene log** in the scene bar lists every dispatch, every navigation no outcome matched (with candidates and reason) and every no-op.
 
 ### Outcomes vs. the StateBar (important)
 
@@ -168,6 +168,8 @@ export default scene
 | `state` | `StateKey` | yes | Initial state shown on the target `frame`. Subsequent state changes on that frame are the StateBar's job. |
 | `trigger` | `string` | **yes** | Plain-language description of the user action that fires this outcome (e.g. "Click the Submit button"). Used by agents to generate the action step in test cases. |
 | `description` | `string` | yes | Plain-language explanation of the result; rendered as the dropdown item subtitle. |
+| `to` | `string` | no | Node the scene moves to. Default: inferred (see above). |
+| `href` | `string` | no | Route this outcome corresponds to. Any navigation from the frame that matches it dispatches the outcome. basePath, a leading locale segment, trailing slash and hash are ignored; `[id]`, `[...slug]`, `[[...slug]]` match like Next.js; the query counts only if the href has one; `/` matches only `/`; the most specific match wins. |
 | `default` | `boolean` | no | Marks the split-button's primary face. Exactly one per node. |
 | `set` | `PartialVariants` | no | Variant flips applied on dispatch. |
 
@@ -181,7 +183,7 @@ Use gates for **access control** only — "this screen is unreachable under vari
 
 ## The mocked `@/components/ui/Button`
 
-Atelier ships a Vite alias that swaps `@/components/ui/Button` with a scene-aware drop-in (`.atelier/mocks/components/ui/Button.tsx`). This is exactly the same trick used for actions/hooks — every component that imports the real Button automatically participates in scenes.
+Components read the scene through the public runtime `useSceneOutcome()` from `@iaragerardi/atelier/scene` (`null` outside a scene; `{ outcomes, dispatch(id), dispatchByHref(href) }` inside), e.g. to dispatch a `trigger: 'auto'` outcome when a mocked request settles. Atelier's example app ships a Vite alias that swaps `@/components/ui/Button` with a scene-aware drop-in (`.atelier/mocks/components/ui/Button.tsx`). This is exactly the same trick used for actions/hooks — every component that imports the real Button automatically participates in scenes.
 
 **Outside scenes**: re-exports the real Button verbatim. Visually identical.
 
@@ -192,7 +194,7 @@ Atelier ships a Vite alias that swaps `@/components/ui/Button` with a scene-awar
 - Clicking any menu item dispatches that outcome immediately. Form submission is prevented — the outcome IS the result.
 - Outcomes whose `frame` matches the currently rendered frame are filtered out defensively (they'd be no-ops; intra-frame state changes belong on the StateBar).
 
-**Inside scenes, downstream of a dispatch**: once the user has dispatched an outcome and is on the target frame, the SceneCanvas exposes no outcomes to that frame — any `Button` inside the target frame behaves as a real Button. To restart the flow, use the "Restart" control next to the breadcrumb.
+**Inside scenes, downstream of a dispatch**: when the outcome led to a node, that node's outcomes are exposed. When it had no target node, the SceneCanvas exposes no outcomes to the shown frame — any `Button` inside it behaves as a real Button. To restart the flow, use the "Restart" control next to the breadcrumb.
 
 Secondary and ghost buttons stay as their real selves even inside scene mode, so cancel/back actions aren't hijacked.
 
