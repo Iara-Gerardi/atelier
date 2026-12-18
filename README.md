@@ -6,6 +6,7 @@ A dev-only workbench for Next.js apps. Preview components in isolation, switch b
 
 - [Try it in 2 minutes](#try-it-in-2-minutes)
 - [Install in your app](#install-in-your-app)
+- [How a frame runs](#how-a-frame-runs) · [Network mocks](#network-mocks)
 - [Key concepts](#key-concepts)
 - [Mocking server actions and hooks](#mocking-server-actions-and-hooks)
 - [Configuration](#configuration) · [CLI](#cli) · [AI agents and MCP](#ai-agents-and-mcp)
@@ -22,7 +23,7 @@ npm install
 npm run preview        # http://localhost:5173/.atelier/index.html
 ```
 
-Things to try: pick a frame in the sidebar and switch states in the bar above the canvas; open the **AddStudent** scene, change **Auth** to `guest` (the gate redirects to a 404) and back to `professor`, then use the **Go to success** button; press the grid icon for the canvas: every frame laid out like a Figma component set, with all its states as columns and one row per value of the variant axes it uses.
+Things to try: pick a frame in the sidebar and switch states in the bar above the canvas; open the **AddStudent** scene, change **Auth** to `guest` (the gate redirects to a 404) and back to `professor`, then press **Get early access** (it fires the default outcome; the caret next to it lists the others); press the grid icon for the canvas: every frame laid out like a Figma component set, with all its states as columns and one row per value of the variant axes it uses.
 
 ## Install in your app
 
@@ -96,11 +97,68 @@ export default states
 
 Then `npx tsc --noEmit -p atelier/tsconfig.json`.
 
+To type frames, scenes and providers against your own variant axes, add `atelier/atelier-env.d.ts` (`atelier init` writes it when it creates `variants.ts`):
+
+```ts
+import type { variantAxes } from './variants'
+
+declare module '@iaragerardi/atelier/types' {
+  interface Register { variants: typeof variantAxes }
+}
+```
+
+Then `FrameMeta<'locale'>` accepts only declared axes and `variants.locale` has the declared values. Without it, any axis name and string value type-checks.
+
 **7. Optional: configure** with `atelier.config.ts` at the project root (see [Configuration](#configuration)).
 
 ### Project providers
 
-To supply app context in every frame, export a default React wrapper from `atelier/providers.tsx` (or `src/atelier/providers.tsx`). It receives `children`, `frameName` and `stateKey`. Mirror server actions under `atelier/mocks/` to keep server-only modules out of the preview.
+To supply app context in every frame, export a default React wrapper from `atelier/providers.tsx` (or `src/atelier/providers.tsx`). It receives `frame`, `state`, `variants` (every axis with its current value) and `children`. Export `variants` from the same file to make axes global: they then apply to every frame without `meta.variants`, appear in the VariantBar and get their own rows in the canvas.
+
+```tsx
+export const variants = ['locale', 'theme'] as const
+
+export default function Providers({ variants, children }: ProviderProps) {
+  return <IntlProvider locale={variants.locale}><Theme mode={variants.theme}>{children}</Theme></IntlProvider>
+}
+```
+
+Mirror server actions under `atelier/mocks/` to keep server-only modules out of the preview.
+
+### How a frame runs
+
+Every live frame state, and every scene node, runs in its own iframe document. The workbench shell never renders project code and never loads your global stylesheet; it learns which frames exist from a hidden document that loads the frame modules. A typed `postMessage` bridge carries diagnostics, network and navigation logs and scene dispatches. Each change of frame, state, relevant variant or viewport loads a fresh document, so module-level mock state starts over. Before any project module runs, the frame document installs these guards:
+
+- **Network.** `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` and `sendBeacon` are answered by declarative mocks or blocked (see [Network mocks](#network-mocks)). A storm guard stops more than 20 requests to the same URL in 2 s, and a document makes at most 500 requests. Images, video, fonts and CSS are not intercepted.
+- **Navigation.** Links, anchors, form submissions, `location.*`, `router.push/replace`, `redirect()` and `window.open` never leave the frame document. A query- or hash-only change (tabs synced to `?tab=`) updates the frame's own URL. Anything else is dispatched as a scene outcome or logged as blocked. `alert`, `confirm` and `prompt` are logged instead of blocking the page.
+- **Storage.** `localStorage`, `sessionStorage` and `document.cookie` are in memory and start empty (or from the state's `storage` and `cookies`). IndexedDB names are namespaced to the document. `BroadcastChannel` and service workers are disabled.
+- **Route.** `window.location`, `usePathname()`, `useSearchParams()` and `useParams()` report the frame's `meta.route` (default `/`), never the workbench URL. A `[locale]` segment takes the `locale` variant when no param is given.
+
+The toolbar above each frame shows the **outcome** (ready, empty, waiting, render error, app error, server-only, async component, redirect, not found, network blocked, request storm, broken media, navigation blocked, unresponsive). It also has a viewport picker (auto, 390×844, 768×1024, 1280×800, or `meta.viewport`) and two buttons. **Close overlays** hides portals, open dialogs and scroll or pointer locks inside the frame; controlled modals ignore Escape, so this is the way out. **Reset frame** reloads the document. **Log** lists requests, navigations, blocked APIs and errors.
+
+Limits: frame documents share the workbench's origin and main thread. A synchronous infinite loop in a frame freezes the whole tab. To give frames their own process, serve them from another site, for example `VITE_ATELIER_FRAME_ORIGIN=http://127.0.0.1:5173` while you open the workbench on `http://localhost:5173`; the dev server must answer on both names. A heartbeat then marks a hung frame *unresponsive* while the shell keeps working. Seeds and the route apply before project code runs; state and frame network mocks apply once the frame module has loaded, so requests made while modules are being imported see only the project mocks. Scene files (`*.scene.tsx`) run in the workbench document: keep them to metadata and gates, without app imports.
+
+### Network mocks
+
+Declare responses per state, per frame (`meta.network`) or for the whole project (default export of `atelier/network.ts`). The first match wins, state before frame before project:
+
+```tsx
+export const meta: FrameMeta = {
+  name: 'Inbox', category: 'Mail',
+  network: [{ url: '/api/messages', json: [{ id: 1, subject: 'Hi' }] }],
+}
+
+const states: Record<StateKey, ComponentState> = {
+  loaded: { render: () => <Inbox /> },
+  empty: { render: () => <Inbox />, network: [{ url: '/api/messages', json: [] }] },
+  loading: { render: () => <Inbox />, network: [{ url: '/api/messages', pending: true }] },
+  failing: { render: () => <Inbox />, network: [{ url: '/api/messages', status: 500, json: { error: 'down' } }] },
+  offline: { render: () => <Inbox />, network: [{ url: '/api/messages', error: 'network' }] },
+  firstVisit: { render: () => <Inbox />, storage: { local: { onboarded: '0' } }, cookies: { session: 'abc' } },
+}
+```
+
+A mock has `url` (a same-origin path such as `/api/items/*`, an absolute URL such as `https://api.example.com/v1/**`, or a RegExp), and optionally `method`, `status`, `json` or `body`, `headers`, `delayMs`, `pending`, `error: 'network' | 'abort'`, `once`, `label`, and `events` (messages for a WebSocket or EventSource). Unmatched requests fail like a refused connection (`TypeError: Failed to fetch`), so your app's error branches run. They never reach a backend. `atelier/network.ts` can also `export const policy = { unmatched: 'passthrough-get' }` to let unmatched same-origin GETs reach the preview dev server (for files in `public/`), and can tune `stormLimit`, `stormWindowMs` and `maxRequests`.
 
 ### Discover an existing app
 
@@ -114,7 +172,7 @@ Init creates previews directly in `atelier/frames/auto/` and `atelier/scenes/aut
 
 Atelier derives sample props from TypeScript, including nested data, collection items and callback results. The development server also fills missing fixtures in unedited legacy frames in memory. It checks the generator checksum before applying this compatibility step. Sample data cannot infer business constraints such as valid relationships between IDs in separate props.
 
-The overview captures frames in a reusable, separate browser document. Fixed elements stay inside their cells and the live frame surface. The staging iframe runs trusted project code with same-origin access. It does not prevent API calls or isolate storage. Mock side effects before previewing a project. A snapshot is a DOM copy, so canvas pixels, video playback and interactive behavior may differ from the live frame. “No visible output” can mean an intentionally closed state, a provider without UI or missing input data.
+The overview captures frames in a reusable, separate browser document that installs the same network, navigation and storage guards as a live frame. Thumbnails render in shadow roots styled with the stylesheets captured from that document, so host CSS stays out of the workbench. A snapshot is a DOM copy, so canvas pixels, video playback and interactive behavior may differ from the live frame. “No visible output” can mean an intentionally closed state, a provider without UI or missing input data.
 
 Automatic frames use exported synchronous components, sample props and enum or boolean controls. Global axes bind to matching enum props. State changes that require live data, context providers or custom interactions may need mocks. The report lists skipped screens and flows. Navigation discovery currently uses Next.js file routes, literal React Router paths, and internal links or navigation calls with statically known destinations.
 
@@ -137,11 +195,11 @@ Run `npx atelier init --refresh` to redo discovery for an unchanged graph, or ad
 
 ### Frames and states
 
-A frame file exports `meta` (name, category, optional tags and variants) and a default object of states. Render functions stay logic-less: call mock setters, return JSX. Anything that changes what the user sees deserves its own state. The **StateBar** above the canvas switches between them.
+A frame file exports `meta` (name, category, optional tags, variants, `network`, `route`, `viewport` and `layout: 'centered' | 'fullscreen'`) and a default object of states. A state has `render`, an optional `description`, and optional fixtures: `network`, `storage`, `cookies` and `route`. Render functions stay logic-less: call mock setters, return JSX. Anything that changes what the user sees deserves its own state. The **StateBar** above the canvas switches between them.
 
 ### Mocks
 
-Atelier aliases every file under `atelier/mocks/` over the real module at the same path: `atelier/mocks/actions/user.ts` replaces `@/actions/user` everywhere in the preview. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`) get built-in shims.
+Atelier aliases every file under `atelier/mocks/` over the real module at the same path: `atelier/mocks/actions/user.ts` replaces `@/actions/user` everywhere in the preview. Components keep their real imports, so what you preview is what ships. Next.js modules (`next/navigation`, `next/link`, `next/image`, `next/headers`, `next/cache`) and `server-only` and `next-intl/server` get built-in shims. Server-only APIs (`cookies()`, `headers()`, `getTranslations()`, a `server-only` import) throw a typed error that the outcome badge reports as *server-only*. For data your components fetch over HTTP, prefer [network mocks](#network-mocks) to module mocks.
 
 ### Variants, and how they differ from states
 
@@ -174,12 +232,13 @@ const scene: SceneDef = {
 ```
 
 - An **outcome** is a transition to a *different* frame. Changing state within the same frame is the StateBar's job.
-- The primary action of a component becomes a split button listing the node's outcomes, as long as the component uses `@/components/ui/Button` instead of a raw `<button>` (see [Known limitations](#known-limitations) for installed projects).
+- Navigation from the frame (`<Link>`, `<a>`, `router.push`, a form submit, `location.assign`, `redirect()`) to an outcome's `href` dispatches that outcome; a navigation no outcome matches is logged in the frame log with the candidates.
+- The primary action of a component becomes a split button that keeps its real label and fires the default outcome; the caret menu lists the node's outcomes. This works as long as the component uses `@/components/ui/Button` instead of a raw `<button>` (see [Known limitations](#known-limitations) for installed projects).
 - A **gate** runs on every render; when it returns `false` the scene shows the `fallback` node, and flipping the variant back restores the flow.
 
 ### Project scan
 
-`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. If a frame throws, the workbench shows an error card for that frame and keeps working.
+`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. If a frame throws, or a frame module fails to load, the workbench shows an error for that frame and keeps working.
 
 ## Mocking server actions and hooks
 
@@ -270,7 +329,8 @@ VS Code (`.vscode/mcp.json`):
 
 ## Known limitations
 
-- **Async Server Components cannot render in a frame.** The preview runs in the browser. Frame the presentational component and pass it the data the server component would fetch; the error card says this when it happens.
+- **Async Server Components cannot render in a frame.** The preview runs in the browser, where React re-invokes an async component in a loop. The storm guard stops it and the outcome badge says *async component*. Frame the presentational component and pass it the data the server component would fetch.
+- **Frames share the workbench's main thread** unless you serve them from another site (see [How a frame runs](#how-a-frame-runs)).
 - **Custom interactions** can require project-specific mocks. Automatic scenes support matching internal navigation.
 - **Your PostCSS config drives your styles.** The preview uses the project's own PostCSS config (Tailwind v4 via `@tailwindcss/postcss` is tested); other CSS pipelines are untested.
 - **Some AI features use an external service.** `gen-states` review, `catalog` and `scan --review` call TypeSafe's Jev model and need `TYPESAFE_API_KEY`; everything else works without it.
@@ -283,7 +343,7 @@ VS Code (`.vscode/mcp.json`):
 | `.atelier/` | Workbench UI (shipped as source, compiled by the host's Vite), registry, config, Next shims, plus the example app's frames, mocks and scene |
 | `ai/tools/` | Scanner, coverage, generators |
 | `scripts/` · `bin/` | CLI (`scripts/cli/`), commands and the MCP server; `scripts/build.mjs` builds `dist/` |
-| `test/` | CLI fixtures (`test/fixtures/projects/`) and the pack smoke test (`test/pack/`) |
+| `test/` | Browser e2e tests (`test/e2e/`, fixture project `test/fixtures/e2e-app` with frames in `test/fixtures/frames`), CLI fixtures (`test/fixtures/projects/`) and the pack smoke test (`test/pack/`) |
 | `app/` · `components/` · `actions/` · `hooks/` | Example app used as the showcase |
 
 ```bash
@@ -291,6 +351,7 @@ npm run typecheck                 # workbench, tools and Vite config
 npm test                          # unit tests, including the real CLI as a child process
 node bin/atelier.mjs scan --ci    # the check CI runs
 npm run build                     # dist/: compiled CLI, Vite config, .d.ts, workbench CSS
+npm run test:e2e                  # browser tests of the frame runtime (test/e2e, ATELIER_CHROMIUM=<chrome>)
 npm run test:pack                 # pack, install into fresh Next apps, smoke-test (PW_CHROMIUM=<chrome> to pick a browser)
 ```
 

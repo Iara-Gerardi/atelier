@@ -7,6 +7,7 @@ Start with the root [README](../README.md): installation, key concepts, configur
 | [vision.md](./vision.md) | Why Atelier exists and the pillars that define "done". |
 | [state.md](./state.md) | What is built today and what is still open. |
 | [conventions.md](./conventions.md) | Repo conventions, the state-vs-variant test and doc size budgets. |
+| [frame-runtime.md](./frame-runtime.md) | How frames run in isolated documents: guards, bridge, outcome classification, process isolation. |
 | [project-graph.md](./project-graph.md) | How the scan, impact reports and render coverage work. |
 | [state-manifests.md](./state-manifests.md) | How `gen-states` extracts candidate states from source. |
 | [portability.md](./portability.md) | What each AI host loads, the AI-provider setup and the npm packaging plan. |

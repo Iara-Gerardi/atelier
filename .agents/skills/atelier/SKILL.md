@@ -9,7 +9,7 @@ Atelier is a component preview workbench. Every component in `components/` must 
 
 ## Registry mechanism
 
-`.atelier/registry/index.ts` uses `import.meta.glob` to auto-discover all `*.frame.tsx` files at Vite startup. Each frame file exports a `meta` named export (name, category, tags) and a default export of states. No virtual module, no Vite plugin, no manual registration.
+Frame files are auto-discovered with `import.meta.glob`. Each exports a `meta` named export (name, category, tags, optional variants, network, route, viewport) and a default export of states. Each state renders in its own iframe document with network, navigation and storage guards; declare HTTP responses with `network` mocks (README "Network mocks"). No manual registration.
 
 ## Reference files
 

@@ -12,53 +12,44 @@ Atelier is a component preview workbench. Every component in `components/` must 
 
 ## Registry mechanism
 
-`.atelier/registry/index.ts` uses `import.meta.glob` to auto-discover all `*.frame.tsx` files at Vite startup. Each frame file is the single source of truth for both its visual states and its registry metadata.
+Frame files are discovered with `import.meta.glob`; nothing is registered by hand. The workbench **shell never imports frame modules**: a hidden manifest document loads them and sends their metadata (names, states, axes, route, viewport) over a typed `postMessage` bridge. Each live frame state and each scene node renders in its own iframe document (`.atelier/runtime/`), which installs network, navigation, storage and error guards before any project code runs. A frame module that fails to load is listed in the sidebar instead of breaking the workbench. See README "How a frame runs" and `docs/frame-runtime.md`.
 
-The type contract lives in `.atelier/registry/types.ts`:
+The type contract lives in `.atelier/registry/types.ts` (published as `@iaragerardi/atelier/types`). The essentials:
 
 ```ts
-export type StateKey = string
-
-export interface RenderContext<TKeys extends VariantKey = VariantKey> {
-  variants: Pick<VariantValues, TKeys>
-}
-
-export interface ComponentState<TKeys extends VariantKey = never> {
-  render: (ctx: RenderContext<TKeys>) => ReactNode
-  description?: string
-}
-
-export interface FrameMeta<TKeys extends VariantKey = never> {
-  name: string
-  category: string
-  tags?: string[]
+interface FrameMeta<TKeys extends VariantKey = never> {
+  name: string; category: string; tags?: string[]
   variants?: readonly TKeys[]
+  network?: NetworkMock[]          // responses for every state of the frame
+  route?: FrameRoute               // app route reported by next/navigation and window.location
+  viewport?: FrameViewport         // 'auto' | 'mobile' | 'tablet' | 'desktop' | { width, height }
+  layout?: 'centered' | 'fullscreen'
 }
-
-export interface RegistryEntry extends FrameMeta {
-  states: Record<StateKey, ComponentState>
+interface ComponentState<TKeys extends VariantKey = never> {
+  render: (ctx: { variants: Pick<VariantValues, TKeys> }) => ReactNode
+  description?: string
+  network?: NetworkMock[]          // checked before frame and project (atelier/network.ts) mocks
+  storage?: { local?: Record<string, string>; session?: Record<string, string> }
+  cookies?: Record<string, string>
+  route?: Partial<FrameRoute>
 }
-
-export interface Outcome {
-  id: string
-  frame: string           // required AND must differ from the node's frame
-  state: StateKey         // initial state on the target frame
-  trigger: string | 'auto' // required — user action that fires this outcome; 'auto' = dispatched by the frame itself, hidden from the dropdown
-  description: string     // required — surfaces as dropdown subtitle
-  default?: boolean       // primary face of the split-button (one per node)
-  set?: PartialVariants   // variant flips applied on dispatch
-}
-
-export interface SceneNode {
-  frame: string
-  state: StateKey
-  outcomes?: Outcome[]
-  gate?: (ctx: RenderContext) => boolean   // evaluated on every render
-  fallback?: string                        // node id; required when gate is set
-}
-
-export interface SceneDef { initial: string; nodes: Record<string, SceneNode> }
+interface NetworkMock { url: string | RegExp; method?: string | string[]; status?: number; json?: unknown; body?: string
+  headers?: Record<string, string>; delayMs?: number; pending?: boolean; error?: 'network' | 'abort'; once?: boolean
+  events?: { afterMs?: number; data: unknown }[]; label?: string }
+interface Outcome { id: string; frame: string; state: StateKey; trigger: string | 'auto'; description: string
+  href?: string; default?: boolean; set?: PartialVariants }
+interface SceneNode { frame: string; state: StateKey; outcomes?: Outcome[]; gate?: (ctx) => boolean; fallback?: string }
+interface SceneDef { initial: string; nodes: Record<string, SceneNode> }
+interface ProviderProps { frame: string; state: StateKey; variants: VariantValues; children: ReactNode }
 ```
+
+Axis names and values come from the project: `atelier/atelier-env.d.ts` augments `interface Register { variants: typeof variantAxes }`. Without it every axis is a `string`.
+
+Rules that follow from the runtime:
+- Requests a frame makes are blocked unless a `network` mock answers them; never rely on a backend. Prefer `network` mocks for HTTP data and module mocks for server actions.
+- Unmocked navigation is logged, never followed. In scenes, give outcomes the `href` the component navigates to.
+- Do not import app components from `*.scene.tsx`: scene files run in the workbench document.
+- Check the outcome badge (or `data-atelier-outcome` on `iframe[data-atelier-frame-host]`) after changing a frame: `ready`/`empty`/`waiting` are fine, anything else needs fixing.
 
 ---
 
@@ -66,11 +57,11 @@ export interface SceneDef { initial: string; nodes: Record<string, SceneNode> }
 
 Atelier has two extra concepts that build on top of frames:
 
-- **Variants** — a central, typed registry of **cross-cutting global axes** (e.g. `auth: 'guest' | 'student' | 'professor' | 'admin'`) declared once in `.atelier/variants.ts`. Each axis carries a label + description, and each value carries label + description metadata so agents and the variant-bar tooltip can pick values intelligently. Page-local state (cart contents, form status, modal open, pagination, …) is **not** a variant — it belongs as a frame `state`. Frames opt into the axes they care about via `meta.variants: ['auth'] as const`, and their `render({ variants })` receives the typed values. The variant bar is scoped: in frame mode it shows the axes the frame opts into; in scene mode it also shows axes read by node gates or flipped by outcome `set`. Use the state-vs-variant test in `docs/conventions.md` before adding an axis.
+- **Variants** — a central, typed registry of **cross-cutting global axes** (e.g. `auth: 'guest' | 'student' | 'professor' | 'admin'`) declared once in `atelier/variants.ts`. Axes exported as `variants` from `atelier/providers.tsx` apply to every frame (the provider receives all values). Each axis carries a label + description, and each value carries label + description metadata so agents and the variant-bar tooltip can pick values intelligently. Page-local state (cart contents, form status, modal open, pagination, …) is **not** a variant — it belongs as a frame `state`. Frames opt into the axes they care about via `meta.variants: ['auth'] as const`, and their `render({ variants })` receives the typed values. The variant bar is scoped: in frame mode it shows the axes the frame opts into; in scene mode it also shows axes read by node gates or flipped by outcome `set`. Use the state-vs-variant test in `docs/conventions.md` before adding an axis.
 
 - **Scenes** — flows that live in `.atelier/scenes/*.scene.tsx`. A scene declares `initial` + `nodes`, where each node points at an existing `(frame, state)` and may declare `outcomes` (declarative "what could the user do here?") and `gate` + `fallback` (access control). Scenes are auto-discovered — do not register them manually.
 
-- **Outcomes are *frame transitions only*.** An outcome is `{ id, frame, state, trigger, description, default?, set? }` where `frame` **must point at a different frame than the node's own** — same-frame state navigation belongs on the **StateBar** that sits above the canvas, not on the dropdown. The mocked `@/components/ui/Button` (see below) reads the node's outcomes and renders a split-button labelled "Go to <outcome.id>"; the primary face fires the outcome with `default: true`. After dispatch, the user is "downstream": the rendered frame and state are determined by the outcome (and may then be re-navigated via the StateBar without going back through the dropdown).
+- **Outcomes are *frame transitions only*.** An outcome is `{ id, frame, state, trigger, description, default?, set? }` where `frame` **must point at a different frame than the node's own** — same-frame state navigation belongs on the **StateBar** that sits above the canvas, not on the dropdown. The mocked `@/components/ui/Button` (see below) reads the node's outcomes and renders a split button whose primary face keeps the component's real label and fires the outcome with `default: true`; the caret menu lists every outcome as "Go to <outcome.id>". After dispatch, the user is "downstream": the rendered frame and state are determined by the outcome (and may then be re-navigated via the StateBar without going back through the dropdown).
 
 - **StateBar vs. outcome dropdown.** The StateBar previews any of the *current rendered frame's* declared states. The outcome dropdown lists only the states that are *reachable as outcomes* from the entry node — typically a strict subset of the target frame's states. If a frame has a state that the real feature never reaches from this node, leave it out of `outcomes`; users can still preview it via the StateBar.
 
