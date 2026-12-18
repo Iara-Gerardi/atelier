@@ -66,6 +66,7 @@ export function collectInitEvidence(root: string, graph: ProjectGraph) {
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
     const links: { route: string; line: number }[] = []
     function visit(node: ts.Node) {
+      if (ts.isJsxOpeningFragment(node)) jsx.add(file)
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         jsx.add(file)
         const tag = node.tagName.getText(ast)
@@ -105,7 +106,7 @@ export function collectInitEvidence(root: string, graph: ProjectGraph) {
   const statesBySource = new Map([...new Set([...represented, ...candidates])].map(file => {
     const states = extractStateCandidates(sourceFiles.get(file)!, file)
     return [file, states.map(state => ({
-      id: state.id, axis: state.axis, value: state.value,
+      id: state.id, axis: state.axis, value: state.value, component: state.component, subject: state.subject,
       evidence: state.evidence.map(({ line, kind }) => ({ file, line, kind })),
     }))] as const
   }))

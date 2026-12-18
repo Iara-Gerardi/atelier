@@ -1,5 +1,6 @@
 import { decisionEngine, type DecisionEngine } from './decisions'
-import { componentsOf, writePreviews } from './previews'
+import { writePreviews } from './previews'
+import { analyzeFile, type FileAnalysis } from './analysis'
 import { atelierDir } from '../layout'
 import path from 'node:path'
 import { ensureApiKeyPresent, resolveAiConfig } from '../provider'
@@ -41,18 +42,18 @@ export async function runAtelierInit(options: {
 } = {}): Promise<InitResult> {
   const root = path.resolve(options.rootDir ?? process.cwd())
   const output = path.join(atelierDir(root), 'generated/init.json')
-  const components = new Map<string, ReturnType<typeof componentsOf>>()
+  const analyses = new Map<string, FileAnalysis>()
   const { graph } = await runProjectScan({
     rootDir: root, skipPreviews: true,
     inspect(sf, checker, file) {
-      if (/\.[jt]sx$/.test(file) && !/^(?:src\/)?\.?atelier\//.test(file)) components.set(file, componentsOf(sf, checker))
+      if (/\.[cm]?[jt]sx?$/.test(file) && !/^(?:src\/)?\.?atelier\//.test(file)) analyses.set(file, analyzeFile(sf, checker, file))
     },
   })
   async function finish(result: InitResult) {
     if (sourceFingerprint(readSources(root, true), graph.extractorVersion) !== graph.fingerprint) {
       throw new Error('Source changed during init. Run atelier init again.')
     }
-    result.previews = await writePreviews(root, result, components)
+    result.previews = await writePreviews(root, result, analyses)
     const final = await runProjectScan({ rootDir: root })
     result.fingerprint = final.graph.fingerprint
     await writeJson(output, result)
