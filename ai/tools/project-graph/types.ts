@@ -75,4 +75,6 @@ export interface ScanReport {
   affectedNodes: string[]
   recheck: { frames: string[]; scenes: string[]; variants: string[]; mocks: string[]; actions: string[]; features: string[] }
   findings: Finding[]
+  /** Drift since `atelier init` wrote its discovery (absent before the first init). */
+  init?: { stale: boolean; changedFiles: string[]; generator?: { version: string; sourceHash: string } }
 }

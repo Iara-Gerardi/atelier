@@ -10,6 +10,7 @@ import type { FrameRecord } from './previews'
 
 vi.mock('../provider', () => ({
   ensureApiKeyPresent: vi.fn(),
+  hasAiConsent: vi.fn(() => true),
   resolveAiConfig: vi.fn(() => ({ provider: 'gateway', model: 'openai/gpt-5.5' })),
   generateAtelierText: vi.fn(),
 }))
@@ -188,8 +189,9 @@ describe('generated frames for the discovery-app fixture', () => {
     const multi = result.states.definitions.find(item => item.file === 'components/MultiExport.tsx')!
     expect(multi.candidates.filter(item => item.axis === 'mode').map(item => (item as { component?: string }).component)).toEqual(['TemplatePicker', 'TemplatePicker'])
     expect(keys(frame(result, 'TemplateCard'))).toEqual(['default'])
+    // `theme === 'dark'` is read through the theme axis now (B8), so it is not an unrealized state.
     const theme = result.states.definitions.find(item => item.file === 'components/ThemeBadge.tsx') as { unrealized?: { key: string; reason: string }[] }
-    expect(theme.unrealized).toContainEqual(expect.objectContaining({ key: 'dark', origin: 'static' }))
+    expect(theme.unrealized ?? []).not.toContainEqual(expect.objectContaining({ key: 'dark' }))
   })
 
   test('generated frames and adapters type-check against the project', () => {

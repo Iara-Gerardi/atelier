@@ -70,9 +70,11 @@ export type ReasonCode =
   | 'async-component' | 'server-only' | 'no-exported-component' | 'use-server' | 'non-visual'
   | 'needs-fixture' | 'fixture-truncated' | 'type-error'
   | 'missing-step-frame' | 'same-frame-consecutive' | 'scene-exists'
+  | 'redirect-only-route' | 'dynamic-target-unmatched' | 'scene-cap'
+  | 'no-adapter' | 'too-few-consumers' | 'context-scenarios' | 'model-rejected' | 'invalid-default'
 
 export interface SkipRecord {
-  kind: 'frame' | 'state' | 'scene'
+  kind: 'frame' | 'state' | 'scene' | 'axis'
   id: string
   file?: string
   reason: ReasonCode
@@ -107,6 +109,10 @@ export interface FramePlan {
   network: string[]
   contexts: FrameContext[]
   axes: string[]
+  /** Prop → axis whose current value it receives. */
+  bindings: Record<string, string>
+  /** Next.js route of a page frame (`meta.route`), with the locale segment when there is one. */
+  route?: { pattern: string }
   scenarios: Planned[]
   unrealized: Unrealized[]
   skipped: SkipRecord[]
@@ -132,7 +138,13 @@ export interface PlanInput {
   index: ProjectIndex
   media: MediaResolver
   adapters: Map<string, Adapter | { unmet: string }>
-  axes: { key: string; values: string[] }[]
+  /**
+   * Global axes. A frame subscribes to an axis when a prop binds to it (same
+   * name, or one of `props`, with every axis value allowed), when its render
+   * tree calls one of `hooks`, or, for `route`, when the component is a page
+   * under the axis route segment (`[locale]`).
+   */
+  axes: { key: string; values: string[]; props?: string[]; hooks?: string[]; route?: RegExp }[]
   candidates: CandidateInput[]
   proposed: ProposalInput[]
 }
@@ -206,7 +218,7 @@ function planFrame(component: ComponentInfo, deps: RuntimeDeps, input: PlanInput
   const usages = rankUsages(index.usages.get(id) ?? [])
   const best = usages[0]
   const plan: FramePlan = {
-    file: component.file, exported: component.exported, component, requires: [], network: [], contexts: [], axes: [],
+    file: component.file, exported: component.exported, component, requires: [], network: [], contexts: [], axes: [], bindings: {},
     scenarios: [], unrealized: [], skipped: [], findings: [],
   }
   if (deps.network.length || deps.serverActions.length) {
@@ -259,10 +271,17 @@ function planFrame(component: ComponentInfo, deps: RuntimeDeps, input: PlanInput
   for (const branch of component.branches) {
     for (const prop of branch.props) {
       if (prop.kind !== 'enum' || bound.has(prop.name)) continue
-      const axis = input.axes.find(item => item.key === prop.name && item.values.every(value => prop.options.includes(value)))
-      if (axis) { bound.set(prop.name, axis.key); plan.axes.push(axis.key) }
+      const axis = input.axes.find(item => (item.key === prop.name || item.props?.includes(prop.name)) && item.values.every(value => prop.options.includes(value)))
+      if (axis) { bound.set(prop.name, axis.key); plan.bindings[prop.name] = axis.key; if (!plan.axes.includes(axis.key)) plan.axes.push(axis.key) }
     }
   }
+  // Subscription by dependency: the render tree reads the axis through a hook, or the page sits under its route segment.
+  const closure = index.closure(component.decl)
+  for (const axis of input.axes) {
+    if (plan.axes.includes(axis.key)) continue
+    if (axis.hooks?.some(hook => closure.has(hook)) || (axis.route && component.exported === 'default' && axis.route.test(component.file))) plan.axes.push(axis.key)
+  }
+  plan.axes.sort()
 
   // --- Scenarios ---------------------------------------------------------------
   type Draft = { key: string; description: string; origin: Scenario['origin']; props: Map<string, { value: Lit; provenance: Provenance }>; contexts?: Map<string, { value: Lit; provenance: Provenance }>; network?: NetworkExpectation[]; steps?: Step[]; assert: Assertion[]; evidence: string[] }
@@ -513,7 +532,7 @@ function planFrame(component: ComponentInfo, deps: RuntimeDeps, input: PlanInput
       || (candidate.subject === 'prop' && props.has(root))
       || (candidate.subject === 'state' && (ownedByFetch.has(root) || component.local.some(local => local.name === root)))
       || (candidate.subject === 'context' && plan.contexts.some(context => context.adapter))
-      || bound.has(root)
+      || bound.has(root) || plan.axes.includes(root) || plan.axes.includes(candidate.axis)
     if (covered) continue
     plan.unrealized.push({
       key: candidate.id, origin: 'static', evidence: candidate.evidence.map(item => item.file + ':' + item.line),

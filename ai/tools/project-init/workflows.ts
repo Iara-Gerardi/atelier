@@ -1,7 +1,10 @@
 import { scoreProposals, type DecisionEngine } from './decisions'
 import { z } from 'zod'
 import { generateAtelierText } from '../provider'
-import type { collectInitEvidence } from './evidence'
+import type { collectInitEvidence, Transition } from './evidence'
+import type { AxisCandidate } from './axes'
+import type { SkipRecord } from './scenarios'
+import { MAX_SCENES, staticFlows } from './flows'
 
 type Evidence = ReturnType<typeof collectInitEvidence>
 type Model = { rootDir: string; model: string; decisions: DecisionEngine }
@@ -15,11 +18,7 @@ const proposedScenes = z.array(z.object({
   goal: description,
   steps: z.array(label).min(2).max(12),
 })).max(32)
-const proposedVariants = z.array(z.object({
-  key, label, description, default: label,
-  values: z.array(label).min(2).max(16),
-  evidence: z.array(reference).min(2).max(16),
-})).max(24)
+const reviewedVariants = z.array(z.object({ key, label, description })).max(24)
 const proposedStates = z.array(z.object({
   frame: reference,
   key,
@@ -33,7 +32,9 @@ interface Workflow<T> {
   reviewed: number
   available: number
   definitions: T
-  scores?: Record<string, number>
+  scores?: Record<string, number> | null
+  /** Set when the decision engine failed; the proposals are kept unscored. */
+  scoring?: { error: string }
   rejected?: number
   reason?: string
 }
@@ -79,14 +80,21 @@ async function suggest<T extends unknown[]>(input: {
     const proposal = input.schema.parse(JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')))
     const accepted = input.accept(proposal)
     let definitions = accepted
-    let scores: Record<string, number> | undefined
+    let scores: Record<string, number> | null | undefined
+    let scoring: { error: string } | undefined
     if (accepted.length && input.model.decisions !== 'off') {
-      const decisions = await scoreProposals(input.model.rootDir, input.model.decisions, input.context, accepted, input.criterion)
-      scores = decisions
-      definitions = accepted.filter((_, i) => decisions['proposal_' + i] >= 0.7) as T
+      // A scoring failure keeps the validated proposals (unscored) instead of discarding them.
+      try {
+        const decisions = await scoreProposals(input.model.rootDir, input.model.decisions, input.context, accepted, input.criterion)
+        scores = decisions
+        definitions = accepted.filter((_, i) => decisions['proposal_' + i] >= 0.7) as T
+      } catch (error) {
+        scores = null
+        scoring = { error: error instanceof Error ? error.message : String(error) }
+      }
     }
     const rejected = proposal.length - definitions.length
-    return { mode: 'ai', reviewed: input.reviewed, available: input.available, definitions, scores, ...(rejected ? { rejected } : {}) }
+    return { mode: 'ai', reviewed: input.reviewed, available: input.available, definitions, ...(scores !== undefined ? { scores } : {}), ...(scoring ? { scoring } : {}), ...(rejected ? { rejected } : {}) }
   } catch (error) {
     const reason = error instanceof SyntaxError || error instanceof z.ZodError
       ? 'The provider returned an invalid proposal.'
@@ -96,70 +104,91 @@ async function suggest<T extends unknown[]>(input: {
 }
 
 export async function defineScenes(evidence: Evidence, model?: Model) {
-  const { navigation, screens, existingScenes } = evidence
+  const { navigation, screens, existingScenes, unmatched } = evidence
   const screenByRoute = new Map(screens.map(screen => [screen.route, screen]))
-  const linkKey = (from: string, to: string) => JSON.stringify([from, to])
-  const links = new Map<string, typeof navigation>()
+  const skipped: SkipRecord[] = []
+  for (const screen of screens) {
+    if (screen.redirect) skipped.push({ kind: 'scene', id: screen.route, file: screen.file, reason: 'redirect-only-route', detail: `${screen.route} renders nothing and redirects to ${screen.redirect}; links to it lead to ${screen.redirect}.` })
+  }
+  for (const link of unmatched) {
+    skipped.push({ kind: 'scene', id: `${link.from} → ${link.raw}`, file: link.file, reason: 'dynamic-target-unmatched', detail: `No route matches ${link.raw}.`, evidence: [`${link.file}:${link.line}`] })
+  }
+  // One transition per route pair; page links win over shared navigation.
+  const linkKey = (from: string, to: string) => from + '\0' + to
+  const pairs = new Map<string, Transition>()
   for (const link of navigation) {
     const key = linkKey(link.from, link.to)
-    const group = links.get(key) ?? []
-    group.push(link)
-    links.set(key, group)
+    const current = pairs.get(key)
+    if (!current || (current.globalNav && !link.globalNav)) pairs.set(key, link)
   }
-  const routePairs = [...links.values()].map(group => group[0])
-  const compact = sample(routePairs, 8500)
+  const globalNav = [...pairs.values()].filter(link => link.globalNav)
+  const usable: Transition[] = []
+  for (const link of pairs.values()) {
+    if (link.globalNav) continue
+    const blocked = [link.from, link.to].map(route => screenByRoute.get(route)!).find(screen => screen.blocked)
+    if (blocked) {
+      skipped.push({ kind: 'scene', id: `${link.from} → ${link.to}`, file: blocked.file, reason: 'missing-step-frame', detail: `${blocked.route} has no frame: ${blocked.blocked}.`, evidence: [`${link.file}:${link.line}`] })
+      continue
+    }
+    usable.push(link)
+  }
+  const compact = sample(usable.map(({ from, to, trigger }) => ({ from, to, trigger })), 8500)
   const sentLinks = new Set(compact.map(link => linkKey(link.from, link.to)))
   const proposed = await suggest({
-    model, schema: proposedScenes, reviewed: compact.length, available: routePairs.length,
+    model, schema: proposedScenes, reviewed: compact.length, available: usable.length,
     criterion: 'The steps describe a coherent user goal and every adjacent transition is evidenced.',
     task: 'Group observed transitions into meaningful user flows. Return [{name,goal,steps:[route,...]}]. Every consecutive pair must occur in navigation. Steps are exact route strings. Avoid duplicate routes within a flow and already named scenes.',
     context: { navigation: compact, existingScenes: sample(existingScenes, 800) },
     accept: items => items.filter(item => new Set(item.steps).size === item.steps.length
       && item.steps.slice(1).every((route, index) => sentLinks.has(linkKey(item.steps[index], route)))),
   })
-  const definitions = proposed.definitions ?? []
-  const covered = new Set(definitions.flatMap(item => item.steps.slice(1).map((route, index) => linkKey(item.steps[index], route))))
-  const local = routePairs.filter(link => !covered.has(linkKey(link.from, link.to))).map(link => ({
-    name: `${link.from} → ${link.to}`, goal: null, steps: [link.from, link.to],
-  }))
+  const modelFlows = (proposed.definitions ?? []).map(item => ({ ...item, origin: 'model' as const }))
+  const covered = new Set(modelFlows.flatMap(item => item.steps.slice(1).map((route, index) => linkKey(item.steps[index], route))))
+  const localFlows = staticFlows(usable.filter(link => !covered.has(linkKey(link.from, link.to))))
+    .map(steps => ({ name: steps.join(' → '), goal: null, steps, origin: 'static' as const }))
+  const all = [...modelFlows, ...localFlows]
+  for (const flow of all.slice(MAX_SCENES)) {
+    skipped.push({ kind: 'scene', id: flow.name, reason: 'scene-cap', detail: `More than ${MAX_SCENES} flows were found; this one was not written. Name the flows you need in a scene, or rerun with a model to group them.` })
+  }
   return {
-    ...proposed, existingScenes, screens,
-    definitions: [...definitions, ...local].map(({ name, goal, steps }) => ({
-      name, goal,
+    ...proposed, existingScenes, screens, transitions: [...pairs.values()], globalNav: globalNav.length, skipped,
+    definitions: all.slice(0, MAX_SCENES).map(({ name, goal, steps, origin }) => ({
+      name, goal, origin,
       steps: steps.map(route => screenByRoute.get(route)!),
-      transitions: steps.slice(1).map((route, index) => links.get(linkKey(steps[index], route))!),
+      transitions: steps.slice(1).map((route, index) => pairs.get(linkKey(steps[index], route))!),
     })),
   }
 }
 
-export async function defineVariants(evidence: Evidence, model?: Model) {
-  const { declaredVariants, signals } = evidence
-  const byFile = new Map<string, Evidence['signals']>()
-  for (const signal of signals) {
-    const group = byFile.get(signal.file) ?? []
-    if (group.length < 4) group.push(signal)
-    byFile.set(signal.file, group)
-  }
-  const compact = sample([...byFile.values()].flat(), 8500)
-  const used = new Set(Object.keys(declaredVariants))
+/**
+ * Global axes come from typed static candidates (`axes.ts`). A model, when
+ * enabled, reviews them: it can relabel a promoted axis or reject it, never
+ * invent one, because an axis needs an adapter to apply in previews.
+ */
+export async function defineVariants(evidence: Evidence, axes: AxisCandidate[], model?: Model) {
+  const { declaredVariants } = evidence
+  const reviewable = axes.filter(axis => axis.status === 'promoted')
+  const compact = sample(reviewable.map(({ key, values, default: fallback, sources, consumers, routes }) => ({ key, values, default: fallback, sources, consumers: consumers.slice(0, 12), routes })), 8500)
   const proposed = await suggest({
-    model, schema: proposedVariants, reviewed: new Set(compact.map(signal => signal.file)).size >= 2 ? compact.length : 0,
-    available: signals.length,
+    model, schema: reviewedVariants, reviewed: compact.length, available: axes.length,
     criterion: 'Multiple independent screens consume the same global axis with these values.',
-    task: 'Define global axes with enumerated values and a default grounded in signals from two or more different files. Require evidence of shared app configuration or consumption, not just matching names in local variables. Auth, locale, flags and theme can be global. Local loading, errors, selections and dialogs are frame states. Keep existing axes. Return [{key,label,description,default,values:[string,...],evidence:[zero-based indexes into signals]}].',
-    context: { declaredVariants: sample(Object.entries(declaredVariants), 1600), signals: compact },
-    accept: items => items.filter(item => {
-      const refs = item.evidence.map(index => compact[index])
-      if (used.has(item.key) || refs.some(ref => !ref)
-        || new Set(refs.map(ref => ref.file)).size < 2
-        || !item.values.includes(item.default) || new Set(item.values).size !== item.values.length) return false
-      used.add(item.key)
-      return true
-    }),
+    task: 'Each candidate is a global axis found statically, with its typed source and consumer files. Keep the candidates that are app-wide settings (locale, theme, role, flags), not local UI state. Return [{key,label,description}] for the kept ones, using the candidate keys.',
+    context: { declaredVariants: sample(Object.entries(declaredVariants), 1600), candidates: compact },
+    accept: items => items.filter((item, index) => compact.some(candidate => candidate.key === item.key) && items.findIndex(other => other.key === item.key) === index),
+  })
+  const reviewed = proposed.mode === 'ai' ? new Map((proposed.definitions ?? []).map(item => [item.key, item])) : undefined
+  const candidates = axes.map(axis => {
+    if (!reviewed || axis.status !== 'promoted') return axis
+    const verdict = reviewed.get(axis.key)
+    if (!verdict) return { ...axis, status: 'proposed' as const, reason: 'model-rejected' as const }
+    return { ...axis, label: verdict.label, description: verdict.description }
   })
   return {
-    ...proposed, declared: declaredVariants, signals,
-    definitions: (proposed.definitions ?? []).map(item => ({ ...item, evidence: item.evidence.map(index => compact[index]) })),
+    ...proposed, declared: declaredVariants, candidates,
+    definitions: candidates.filter(axis => axis.status === 'promoted').map(axis => ({
+      key: axis.key, label: axis.label, description: axis.description, default: axis.default, values: axis.values,
+      origin: reviewed ? 'model' as const : 'static' as const, evidence: axis.sources.map(source => source.evidence),
+    })),
   }
 }
 

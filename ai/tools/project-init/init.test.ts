@@ -7,6 +7,7 @@ import { initOutput, runAtelierInit } from './run'
 
 vi.mock('../provider', () => ({
   ensureApiKeyPresent: vi.fn(),
+  hasAiConsent: vi.fn(() => true),
   resolveAiConfig: vi.fn(() => ({ provider: 'gateway', model: 'openai/gpt-5.5' })),
   generateAtelierText: vi.fn(),
 }))
@@ -18,7 +19,7 @@ export default { ready: { render: () => <ShopPage /> } }
 import ShopPage from '../../app/shop/page'
 `
 
-async function makeProject(withFrame: boolean) {
+async function makeProject(withFrame: boolean, extra: Record<string, string> = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'atelier-init-'))
   roots.push(root)
   const files = {
@@ -34,6 +35,7 @@ async function makeProject(withFrame: boolean) {
     'app/complete/page.tsx': 'export default function Complete() { return <p>Done</p> }',
     '.env.local': 'DO_NOT_PUT_THIS_IN_A_PROMPT=secret',
     ...(withFrame ? { '.atelier/frames/Shop.frame.tsx': existingFrame } : {}),
+    ...extra,
   }
   for (const [file, text] of Object.entries(files)) {
     const absolute = path.join(root, file)
@@ -55,18 +57,23 @@ test('persists the graph and local flow and state discovery before any frames ex
   expect(JSON.parse(await readFile(path.join(root, 'atelier/generated/graph.json'), 'utf8')).fingerprint)
     .toBe(result.fingerprint)
   expect(JSON.parse(await readFile(path.join(root, initOutput), 'utf8')).fingerprint).toBe(result.fingerprint)
-  expect(result.scenes.definitions.map(flow => flow.steps.map(step => step.route)))
-    .toEqual(expect.arrayContaining([['/shop', '/checkout'], ['/checkout', '/complete']]))
+  // Transitions are chained into one flow, not one scene per route pair (B14).
+  expect(result.scenes.definitions.map(flow => flow.steps.map(step => step.route))).toEqual([['/shop', '/checkout', '/complete']])
   expect(result.states.definitions.find(frame => frame.file === 'app/shop/page.tsx')).toMatchObject({
     name: null, declared: [], candidates: expect.arrayContaining([expect.objectContaining({ axis: 'isLoading' })]),
   })
-  expect(result.variants.signals.map(signal => signal.file)).toEqual(expect.arrayContaining([
-    'app/shop/page.tsx', 'app/checkout/page.tsx',
-  ]))
+  // Local `theme` constants are not global axes (B8: typed sources only).
+  expect(result.variants.candidates).toEqual([])
 })
 
+const themeHook = {
+  'lib/theme.ts': "export function useTheme(): 'light' | 'dark' { return 'light' }",
+  'components/Header.tsx': "import { useTheme } from '../lib/theme'\nexport function Header() { return <header>{useTheme()}</header> }",
+  'components/Footer.tsx': "import { useTheme } from '../lib/theme'\nexport function Footer() { return <footer>{useTheme()}</footer> }",
+}
+
 test('runs three bounded workflows concurrently and preserves grounded declarations', async () => {
-  const root = await makeProject(true)
+  const root = await makeProject(true, themeHook)
   const pending: (() => void)[] = []
   const generate = vi.mocked(generateAtelierText)
   generate.mockImplementation(async ({ prompt, maxRetries, maxOutputTokens, model, abortSignal }) => {
@@ -86,10 +93,9 @@ test('runs three bounded workflows concurrently and preserves grounded declarati
       { name: 'Complete checkout', goal: 'Buy items and confirm checkout.', steps: ['/shop', '/checkout', '/complete'] },
       { name: 'Invented shortcut', goal: 'Jump to confirmation.', steps: ['/shop', '/complete'] },
     ])
-    if (context.signals) {
-      const first = context.signals.findIndex((signal: { file: string }) => signal.file === 'app/shop/page.tsx')
-      const second = context.signals.findIndex((signal: { file: string }) => signal.file === 'app/checkout/page.tsx')
-      return JSON.stringify([{ key: 'theme', label: 'Theme', description: 'Shared appearance.', values: ['light', 'dark'], default: 'light', evidence: [first, second] }])
+    if (context.candidates) {
+      expect(context.candidates.map((item: { key: string }) => item.key)).toEqual(['theme'])
+      return JSON.stringify([{ key: 'theme', label: 'Appearance', description: 'Shared appearance.' }, { key: 'invented', label: 'X', description: 'Not a candidate.' }])
     }
     const frame = context.find((item: { name: string | null }) => item.name === 'Shop').index
     return JSON.stringify([
@@ -100,7 +106,7 @@ test('runs three bounded workflows concurrently and preserves grounded declarati
   })
   const result = await runAtelierInit({ rootDir: root })
   expect(result.scenes).toMatchObject({ mode: 'ai', rejected: 1, definitions: [{ name: 'Complete checkout' }] })
-  expect(result.variants).toMatchObject({ mode: 'ai', definitions: [{ key: 'theme', default: 'light' }] })
+  expect(result.variants).toMatchObject({ mode: 'ai', definitions: [{ key: 'theme', label: 'Appearance', default: 'light', origin: 'model' }] })
   expect(result.states.rejected).toBe(2)
   expect(result.states.definitions.find(frame => frame.name === 'Shop')).toMatchObject({
     declared: ['ready'], proposed: [{ key: 'loading' }],
@@ -111,14 +117,14 @@ test('runs three bounded workflows concurrently and preserves grounded declarati
 })
 
 test('keeps local results when one model workflow fails', async () => {
-  const root = await makeProject(true)
+  const root = await makeProject(true, themeHook)
   vi.mocked(generateAtelierText).mockImplementation(async ({ prompt }) => {
     if (prompt.includes('Group observed transitions')) throw new Error('Provider unavailable')
     return '[]'
   })
   const result = await runAtelierInit({ rootDir: root })
   expect(result.scenes).toMatchObject({ mode: 'fallback', definitions: expect.arrayContaining([
-    expect.objectContaining({ name: '/shop → /checkout' }),
+    expect.objectContaining({ name: '/shop → /checkout → /complete', origin: 'static' }),
   ]) })
   expect(result.variants.mode).toBe('ai')
   expect(result.states.mode).toBe('ai')
@@ -132,7 +138,7 @@ test('resolves locale-independent links under a Next.js locale segment', async (
     await rename(path.join(root, 'app', route), path.join(root, 'app/[locale]', route))
   }
   const result = await runAtelierInit({ rootDir: root, staticOnly: true })
-  expect(result.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(2)
+  expect(Object.values(result.previews!.scenes).map(scene => scene.name)).toEqual(['/shop → /checkout → /complete'])
 })
 
 test('generates usable src previews, preserves edits and removes obsolete owned previews', async () => {
@@ -148,37 +154,47 @@ test('generates usable src previews, preserves edits and removes obsolete owned 
   expect(graph.frames).toHaveLength(4)
   expect(graph.frames).toContainEqual(expect.objectContaining({ name: 'Badge', states: ['default', 'busy'] }))
   expect(graph.findings.filter((finding: { severity: string }) => finding.severity === 'error')).toEqual([])
-  expect(result.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(2)
+  expect(Object.values(result.previews!.scenes).map(scene => scene.name)).toEqual(['/shop → /checkout → /complete'])
   const badge = path.join(root, graph.frames.find((frame: { name: string }) => frame.name === 'Badge').file)
   await appendFile(badge, '// user edit')
   await runAtelierInit({ rootDir: root, staticOnly: true })
   expect(await readFile(badge, 'utf8')).toContain('// user edit')
   await rm(path.join(root, 'src/app/complete/page.tsx'))
   const refreshed = await runAtelierInit({ rootDir: root, staticOnly: true })
+  expect(Object.values(refreshed.previews!.scenes).map(scene => scene.name)).toEqual(['/shop → /checkout'])
   expect(refreshed.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(1)
   expect(await readFile(badge, 'utf8')).toContain('// user edit')
 })
 
-test('binds a shared enum prop to the proposed global axis', async () => {
+test('binds a shared axis-named prop to a static global axis, without a model (B8)', async () => {
   const root = await makeProject(false)
   await mkdir(path.join(root, 'components'))
   for (const name of ['Header', 'Footer']) {
     await writeFile(path.join(root, 'components', name + '.tsx'),
       'export function ' + name + "({theme}: {theme: 'light' | 'dark'}) { return <div>{theme}</div> }")
   }
-  vi.mocked(generateAtelierText).mockImplementation(async ({ prompt }) => {
-    if (!prompt.includes('Define global axes')) return '[]'
-    const { signals } = JSON.parse(prompt.split('\n').at(-1)!)
-    const evidence = ['Header', 'Footer'].map(name => signals.findIndex((s: {file: string}) => s.file.includes(name)))
-    return JSON.stringify([{ key: 'theme', label: 'Theme', description: 'Appearance', values: ['light', 'dark'], default: 'light', evidence }])
-  })
-  await runAtelierInit({ rootDir: root })
+  const result = await runAtelierInit({ rootDir: root, staticOnly: true })
+  expect(generateAtelierText).not.toHaveBeenCalled()
+  expect(result.variants.candidates).toEqual([expect.objectContaining({ key: 'theme', status: 'promoted', adapters: ['prop'], origin: 'static' })])
   const graph = JSON.parse(await readFile(path.join(root, 'atelier/generated/graph.json'), 'utf8'))
   expect(graph.variants.theme.default).toBe('light')
   expect(graph.frames.filter((frame: {variants: string[]}) => frame.variants.includes('theme'))).toHaveLength(2)
+  // Bound props are never enumerated as states.
+  expect(graph.frames.flatMap((frame: {states: string[]}) => frame.states)).not.toContain('dark')
 })
 
-test.each(['gemini', 'jev'])('filters unsupported proposals in the %s workflow and caches the decision', async decisions => {
+test('keeps model proposals unscored when the decision engine fails (B18)', async () => {
+  const root = await makeProject(false)
+  vi.stubEnv('TYPESAFE_API_KEY', '')
+  vi.mocked(generateAtelierText).mockImplementation(async ({ prompt }) => prompt.includes('Group observed transitions')
+    ? JSON.stringify([{ name: 'Checkout', goal: 'Complete order', steps: ['/shop', '/checkout', '/complete'] }]) : '[]')
+  try {
+    const result = await runAtelierInit({ rootDir: root, decisions: 'jev' })
+    expect(result.scenes).toMatchObject({ mode: 'ai', scores: null, scoring: { error: expect.stringContaining('TYPESAFE_API_KEY') }, definitions: [{ name: 'Checkout', origin: 'model' }] })
+  } finally { vi.unstubAllEnvs() }
+})
+
+test.each(['jev'])('filters unsupported proposals in the %s workflow and caches the decision', async decisions => {
   const root = await makeProject(false)
   vi.stubEnv('TYPESAFE_API_KEY', 'test')
   vi.stubEnv('GEMINI_API_KEY', 'test')

@@ -11,6 +11,9 @@ import { ProjectIndex } from './runtime-deps'
 import { classifyComponent, type CandidateInput, type FramePlan, type NonVisual, type ProposalInput, type Scenario, type SkipRecord, type Unrealized } from './scenarios'
 import { MediaResolver } from './values'
 import type { InitResult } from './run'
+import { axisFiles, localeSegment, type AxisCandidate } from './axes'
+import { planScenes, type SceneRecord } from './scenes'
+import type { Screen } from './evidence'
 
 export interface FrameRecord {
   name: string
@@ -29,6 +32,10 @@ export interface PreviewReport {
   /** Generated frame file (relative to the atelier directory) → what it renders and why. */
   frames: Record<string, FrameRecord>
   findings: { code: string; file: string; detail: string }[]
+  /** Generated scene file → its flow, steps and the transitions (raw literal, trigger, evidence). */
+  scenes: Record<string, SceneRecord>
+  /** Generated adapter files (axes, providers, mock mirrors) → what they adapt. */
+  adapters: Record<string, { kind: 'axes' | 'providers' | 'hook-mirror' | 'context-mirror' | 'variants' | 'types'; adapts: string[] }>
 }
 
 type Definition = InitResult['states']['definitions'][number] & { unrealized?: Unrealized[] }
@@ -61,25 +68,61 @@ async function listFiles(dir: string, relative = ''): Promise<string[]> {
 export async function writePreviews(root: string, result: InitResult, analyses: Map<string, FileAnalysis>): Promise<PreviewReport> {
   const dir = atelierDir(root)
   const atelier = posix(path.relative(root, dir))
-  const report: PreviewReport = { files: [], skipped: [], nonVisual: [], frames: {}, findings: [] }
+  const report: PreviewReport = { files: [], skipped: [], nonVisual: [], frames: {}, findings: [], scenes: {}, adapters: {} }
   const files = new Map<string, string>()
   const screens = new Map<string, { frame: string; state: string }>()
-  const names = new Set(result.states.definitions.map(item => item.name).filter((name): name is string => Boolean(name)))
 
   const variantPath = readPath(root, 'variants.ts')
   const previous = await readOptional(variantPath)
   const ownsVariants = previous === undefined || isGeneratedPreview(previous)
+  const candidates: AxisCandidate[] = result.variants.candidates ?? []
   if (ownsVariants) {
     const axes = Object.fromEntries(result.variants.definitions.map(axis => [axis.key, {
       label: axis.label, description: axis.description, default: axis.default,
       values: axis.values.map(value => ({ value, label: value, description: value })),
     }]))
     files.set('variants.ts', 'export const variantAxes = ' + JSON.stringify(axes, null, 2) + ' as const\n')
+    report.adapters['variants.ts'] = { kind: 'variants', adapts: Object.keys(axes) }
+    if (Object.keys(axes).length) {
+      // Types frames, scenes and providers against these axes (FrameMeta<'locale'>, variants.locale).
+      files.set('atelier-env.d.ts', [
+        "import type { variantAxes } from './variants'",
+        '',
+        "declare module '@iaragerardi/atelier/types' {",
+        '  interface Register {',
+        '    variants: typeof variantAxes',
+        '  }',
+        '}',
+        '',
+      ].join('\n'))
+      report.adapters['atelier-env.d.ts'] = { kind: 'types', adapts: Object.keys(axes) }
+    }
+  }
+  // Axes that apply in previews: declared ones, and promoted ones when variants.ts is Atelier's.
+  const active = candidates.filter(axis => axis.status === 'declared' || (axis.status === 'promoted' && ownsVariants))
+  for (const [file, text] of axisFiles(active, { root, atelier })) {
+    files.set(file, text)
+    report.adapters[file] = file === 'axes.tsx' ? { kind: 'axes', adapts: active.map(axis => axis.key) }
+      : file === 'providers.tsx' ? { kind: 'providers', adapts: active.filter(axis => axis.adapters.some(item => item === 'hook-mirror' || item === 'next-intl')).map(axis => axis.key) }
+        : { kind: 'hook-mirror', adapts: active.filter(axis => axis.hooks.some(hook => file.endsWith(hook.split('#')[0].replace(/^src\//, '').replace(/\.[cm]?[jt]sx?$/, '.tsx')))).map(axis => axis.key) }
+  }
+  const axisInfo = (key: string) => {
+    const axis = active.find(item => item.key === key)
+    if (!axis) return {}
+    return {
+      props: axis.props,
+      hooks: axis.adapters.includes('hook-mirror') && files.has('providers.tsx') ? axis.hooks : [],
+      ...(axis.adapters.includes('route-param') ? { route: localeSegment } : {}),
+    }
   }
   const axes = [
-    ...Object.entries(result.variants.declared).map(([key, axis]) => ({ key, values: axis.values })),
-    ...(ownsVariants ? result.variants.definitions : []),
+    ...Object.entries(result.variants.declared).map(([key, axis]) => ({ key, values: axis.values, ...axisInfo(key) })),
+    ...(ownsVariants ? result.variants.definitions.map(axis => ({ key: axis.key, values: axis.values, ...axisInfo(axis.key) })) : []),
   ]
+  for (const axis of candidates) {
+    if (axis.status !== 'proposed' || !axis.reason) continue
+    report.skipped.push({ kind: 'axis', id: axis.key, reason: axis.reason as SkipRecord['reason'], detail: axis.detail ?? axisReasons[axis.reason] ?? axis.reason, evidence: axis.sources.map(source => source.evidence) })
+  }
 
   // Mock mirrors in the project stop the render-tree walk; Atelier's own generated mirrors do not.
   const mocked = new Set<string>()
@@ -111,7 +154,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
   })
   const adapters: Map<string, AdapterResult> = adapterPlan.adapters
 
-  type Planned = { plan: FramePlan; name: string; target: string; definition: Definition }
+  type Planned = { plan: FramePlan; name: string; base: string; target: string; definition: Definition }
   const plan = (definition: Definition) => {
     const planned: Planned[] = []
     const analysis = analyses.get(definition.file)
@@ -135,17 +178,38 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
         continue
       }
       const route = result.scenes.screens.find(screen => screen.file === definition.file)
-      const routeName = route?.route.split('/').filter(Boolean).join('-').replace(/[^\w-]/g, '')
-      const proposedName = route && component.exported === 'default' ? (routeName ? routeName[0].toUpperCase() + routeName.slice(1) : 'Home') + 'Page'
-        : component.name === 'default' ? path.basename(definition.file).split('.')[0] : component.name
+      if (route && component.exported === 'default') classified.plan.route = { pattern: routePattern(definition.file) ?? route.route }
       const id = hash(definition.file + '#' + component.exported).slice(0, 12)
-      const name = names.has(proposedName) ? proposedName + '-' + id : proposedName
-      names.add(name)
-      planned.push({ plan: classified.plan, name, target: 'frames/auto/' + id + '.frame.tsx', definition })
+      planned.push({ plan: classified.plan, name: '', base: baseName(component, definition.file, route?.route), target: 'frames/auto/' + id + '.frame.tsx', definition })
     }
     return planned
   }
+  /**
+   * Names are stable across runs: a generated frame keeps the name its file
+   * already has; a new frame takes its component (or route) name, and when
+   * that is taken, the shortest distinguishing path (`ui/Button`). Adding a
+   * component never renames an existing frame.
+   */
+  const assignNames = (items: Planned[]) => {
+    const taken = new Set(definitions.map(item => item.name).filter((name): name is string => Boolean(name)))
+    const sorted = [...items].sort((a, b) => a.plan.file + '#' + a.plan.exported < b.plan.file + '#' + b.plan.exported ? -1 : 1)
+    for (const item of sorted) {
+      const kept = previousName(path.join(dir, item.target))
+      item.name = kept && !taken.has(kept) ? kept : ''
+      if (item.name) taken.add(item.name)
+    }
+    for (const item of sorted) {
+      if (item.name) continue
+      const parts = item.plan.file.replace(/\.[cm]?[jt]sx?$/, '').split('/').slice(0, -1)
+      let name = item.base
+      for (let depth = 1; taken.has(name) && depth <= parts.length; depth++) name = parts.slice(-depth).join('/') + '/' + item.base
+      if (taken.has(name)) name = item.plan.file + '#' + item.plan.exported
+      item.name = name
+      taken.add(name)
+    }
+  }
   const frames = pending.flatMap(plan)
+  assignNames(frames)
 
   // Emit, type-check in memory, drop failing states (and failing mirrors), and re-check.
   const emit = (item: Planned) => emitFrame(item.plan, { name: item.name, frameFile: path.join(dir, item.target), root, adapters })
@@ -174,11 +238,12 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
     }
     if (changed) {
       // Re-plan the frames that relied on a dropped adapter.
-      names.clear()
-      for (const item of definitions) if (item.name) names.add(item.name)
+      const axisSkips = report.skipped.filter(item => item.kind === 'axis')
       report.skipped.length = 0
+      report.skipped.push(...axisSkips)
       report.nonVisual.length = 0
       frames.splice(0, frames.length, ...pending.flatMap(plan))
+      assignNames(frames)
       continue
     }
     for (const item of frames) {
@@ -223,52 +288,49 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
     if (unrealized.length) definition.unrealized = unrealized
     else delete definition.unrealized
   }
-  for (const [file] of mirrors) files.set(file, mirrors.get(file)!)
+  for (const [file] of mirrors) {
+    files.set(file, mirrors.get(file)!)
+    report.adapters[file] = { kind: 'context-mirror', adapts: adapterPlan.mirrors.get(file) ?? [] }
+  }
 
-  // Scenes (unchanged discovery; structured skip reasons).
-  const sceneNames = new Set(result.scenes.existingScenes.map(scene => scene.name))
-  for (const flow of result.scenes.definitions) {
-    const steps = flow.steps.map(screen => {
+  // Scenes from discovered flows.
+  const sceneAxes = new Set([...Object.keys(result.variants.declared), ...(ownsVariants ? result.variants.definitions.map(axis => axis.key) : [])])
+  const scenes = planScenes(result.scenes.definitions, {
+    existing: new Set(result.scenes.existingScenes.map(scene => scene.name)),
+    axes: sceneAxes,
+    frameFor: (screen: Screen) => {
       const existing = screen.frames.find(frame => frame.states.length)
       return existing ? { frame: existing.name, state: existing.states[0] } : screens.get(screen.file)
-    })
-    const missing = steps.findIndex(step => !step)
-    const repeated = steps.findIndex((step, i) => i > 0 && step?.frame === steps[i - 1]?.frame)
-    if (sceneNames.has(flow.name) || missing >= 0 || repeated >= 0) {
-      report.skipped.push(sceneNames.has(flow.name)
-        ? { kind: 'scene', id: flow.name, reason: 'scene-exists', detail: 'A scene with this name already exists.' }
-        : missing >= 0 ? { kind: 'scene', id: flow.name, file: flow.steps[missing].file, reason: 'missing-step-frame', detail: `${flow.steps[missing].route} has no frame.` }
-          : { kind: 'scene', id: flow.name, reason: 'same-frame-consecutive', detail: `${flow.steps[repeated].route} renders the same frame as the previous step.` })
-      continue
-    }
-    sceneNames.add(flow.name)
-    const nodes = Object.fromEntries(steps.map((step, i) => {
-      const next = steps[i + 1]
-      const href = flow.steps[i + 1]?.route
-      const outcomes = next ? [{ ...next, href, id: 'step' + (i + 1), trigger: 'Open ' + href, description: flow.goal || 'Navigate to ' + href, default: true }] : []
-      return ['step' + i, { ...step, outcomes }]
-    }))
-    files.set('scenes/auto/' + hash(flow.name).slice(0, 12) + '.scene.tsx',
-      'export const meta = ' + JSON.stringify({ name: flow.name, category: 'Auto' }) + '\nexport default '
-      + JSON.stringify({ initial: 'step0', nodes }, null, 2) + '\n')
-  }
+    },
+  })
+  for (const [file, text] of scenes.files) files.set(file, text)
+  report.scenes = scenes.records
+  report.skipped.push(...(result.scenes.skipped ?? []), ...scenes.skipped)
 
   // Plan every write first; a user-owned target aborts before anything changes.
   const writes: [string, string][] = []
   for (const [file, body] of files) {
     const target = path.join(dir, file)
     const current = await readOptional(target)
-    if (current !== undefined && !isGeneratedPreview(current)) throw new Error('Existing preview at ' + target + '. Move or delete it, then run atelier init again.')
+    if (current !== undefined && !isGeneratedPreview(current)) throw new Error(`${posix(path.relative(root, target))} is yours (it was created or edited by hand), and init would write a generated file there. Move or rename it, then run atelier init again. Nothing was changed.`)
     if (current !== generatedPreview(body)) writes.push([target, generatedPreview(body)])
   }
   const stale: string[] = []
+  const owned: [string, string][] = []
   for (const subdir of ['frames/auto', 'scenes/auto', 'mocks']) {
     for (const file of await listFiles(path.join(dir, subdir))) {
       const relative = subdir + '/' + file
       if (files.has(relative)) continue
       const text = await readOptional(path.join(dir, relative))
       if (text !== undefined && isGeneratedPreview(text)) stale.push(path.join(dir, relative))
+      // An edited generated file is yours from now on; say so in its header.
+      else if (text?.startsWith(GENERATED_HEADER)) owned.push([path.join(dir, relative), OWNED_HEADER + text.slice(text.indexOf('\n'))])
     }
+  }
+  for (const file of ['axes.tsx', 'providers.tsx', 'atelier-env.d.ts']) {
+    if (files.has(file)) continue
+    const text = await readOptional(path.join(dir, file))
+    if (text !== undefined && isGeneratedPreview(text)) stale.push(path.join(dir, file))
   }
   for (const [target, text] of writes) {
     await mkdir(path.dirname(target), { recursive: true })
@@ -277,6 +339,7 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
     await rename(temporary, target)
   }
   for (const file of stale) await unlink(file)
+  for (const [file, text] of owned) await writeFile(file, text)
 
   // Bundled placeholder media; `atelier/placeholders/` is owned by Atelier.
   const placeholders = path.join(dir, 'placeholders')
@@ -293,4 +356,37 @@ export async function writePreviews(root: string, result: InitResult, analyses: 
   report.nonVisual.sort((a, b) => (a.file + a.export < b.file + b.export ? -1 : 1))
   report.findings.sort((a, b) => (a.file + a.code + a.detail < b.file + b.code + b.detail ? -1 : 1))
   return report
+}
+
+const GENERATED_HEADER = '// Generated by atelier init '
+const OWNED_HEADER = '// Owned by you (was generated by atelier init). Init no longer changes this file.'
+
+const axisReasons: Record<string, string> = {
+  'no-adapter': 'No prop, route param, hook mirror or provider can apply this axis in previews.',
+  'too-few-consumers': 'Fewer than two files read it.',
+  'model-rejected': 'The model review did not keep it as a global axis.',
+  'invalid-default': 'Its default is not one of its values.',
+}
+
+/** Name in an existing generated frame (`export const meta = {"name":…`), kept across runs. */
+function previousName(file: string): string | undefined {
+  const text = readOptionalSync(file)
+  if (!text || !isGeneratedPreview(text)) return undefined
+  const match = /^export const meta = (\{.*\})$/m.exec(text)
+  try { return match ? (JSON.parse(match[1]) as { name?: string }).name : undefined } catch { return undefined }
+}
+
+const pascal = (text: string) => text.split(/[^A-Za-z0-9]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join('')
+
+/** `VerifyEmailPage` for `/verify-email`, `ViewTokenPage` for `/view/[token]`, `HomePage` for `/`. */
+function baseName(component: { name: string; exported: string }, file: string, route?: string): string {
+  if (route !== undefined && component.exported === 'default') return (pascal(route) || 'Home') + 'Page'
+  return component.name === 'default' ? path.basename(file).split('.')[0] : component.name
+}
+
+/** Route pattern of an app-router page, keeping dynamic and locale segments and dropping groups. */
+function routePattern(file: string): string | undefined {
+  const match = /^(?:src\/)?app\/(?:(.+)\/)?page\.[jt]sx?$/.exec(file)
+  if (!match) return undefined
+  return '/' + (match[1] ?? '').split('/').filter(part => part && !part.startsWith('(')).join('/')
 }

@@ -26,6 +26,7 @@ async function main() {
       else {
         console.log(`Atelier: ${graph.nodes.length} nodes, ${graph.edges.length} edges, ${graph.features.length} features, ${graph.usages.length} frame usages.`)
         console.log(`${report.changedFiles.length} changed files; recheck ${report.recheck.frames.length} frames, ${report.recheck.scenes.length} scenes, ${report.recheck.mocks.length} mocks.`)
+        if (report.init?.stale) console.log(`Generated previews are stale: ${report.init.changedFiles.length} source file(s) changed since atelier init.`)
         for (const finding of report.findings.filter(finding => finding.severity !== 'info')) console.log(`[${finding.severity}] ${finding.code} ${finding.file}: ${finding.message}`)
         if (!readOnly) console.log(`Full graph and evidence: ${generated}/{graph,features,report}.json`)
       }
