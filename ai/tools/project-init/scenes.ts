@@ -73,7 +73,7 @@ export function planScenes(flows: Flow[], options: {
           const next = steps[nextIndex]!
           const set = transition.locale && options.axes.has('locale') ? { set: { locale: transition.locale } } : {}
           outcomes.push({
-            ...next, href: transition.href, id: 'step' + (position + 1), trigger: transition.trigger,
+            ...next, href: transition.href, id: 'step' + (position + 1), to: 'step' + (position + 1), trigger: transition.trigger,
             description: flow.goal ?? `${transition.trigger} (${transition.file}:${transition.line}) navigates to ${transition.raw}${transition.via?.length ? ` through ${transition.via.join(', ')}` : ''}.`,
             default: true, ...set,
           })
