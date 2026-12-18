@@ -38,6 +38,12 @@ export interface CoverageReceipt {
   errors: string[]
   hits: BranchHits
   checkpoints: { step: string; hits: BranchHits }[]
+  /**
+   * Outcome of the frame document, from the same classification the live
+   * frame and the overview use. A problem kind (render error, request storm,
+   * blocked network, failed scenario…) fails the receipt.
+   */
+  outcome?: { kind: string; detail: string; evidence: string[] }
 }
 
 export async function readCoverage(root: string): Promise<CoverageReceipt[]> {

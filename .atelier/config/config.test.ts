@@ -83,3 +83,18 @@ describe('loading atelier.config.ts (C18)', () => {
     await expect(loadAtelierConfig(root)).rejects.toThrow(/atelier\.config\.ts[\s\S]*frameDir/)
   })
 })
+
+describe('app routing for scene matching (A10)', () => {
+  const roots: string[] = []
+  afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+  it('reads literal basePath and i18n locales from next.config; the Atelier config wins', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'atelier-routing-'))
+    roots.push(root)
+    writeFileSync(path.join(root, 'next.config.ts'), `// basePath: '/commented'\nexport default { basePath: '/app/', i18n: { locales: ['en', "es"], defaultLocale: 'en' } }\n`)
+    expect(resolveConfig({}, root).routing).toEqual({ basePath: '/app', locales: ['en', 'es'] })
+    expect(resolveConfig({ basePath: '', locales: ['fr'] }, root).routing).toEqual({ basePath: '', locales: ['fr'] })
+  })
+  it('defaults to no basePath and no locales without next.config', () => {
+    expect(resolveConfig({}, '/nonexistent-root').routing).toEqual({ basePath: '', locales: [] })
+  })
+})

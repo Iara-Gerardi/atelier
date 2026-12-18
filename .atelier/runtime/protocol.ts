@@ -9,6 +9,7 @@
  */
 import type { Outcome, FrameRoute, FrameViewport, StorageSeed } from '../registry/types'
 import type { Diagnosis } from './diagnose'
+import type { DocumentSnapshot } from './snapshot'
 
 export const CHANNEL = 'atelier:bridge/1'
 
@@ -29,6 +30,12 @@ export interface RenderRequest {
   /** Storage and cookie seeds of the state (applied before project code runs). */
   storage?: StorageSeed
   cookies?: Record<string, string>
+  /**
+   * Overview capture (A6): render off-screen, wait until the document settles
+   * (or `budgetMs` passes), then post a `snapshot` message instead of staying
+   * interactive.
+   */
+  capture?: { budgetMs: number }
 }
 
 export interface SceneRequest {
@@ -112,6 +119,7 @@ export type FrameMessage =
   | { type: 'error'; source: ErrorSource; error: SerializedError }
   | { type: 'pong'; seq: number }
   | { type: 'reset-request'; reason: string }
+  | { type: 'snapshot'; snapshot: DocumentSnapshot; diagnosis: Diagnosis; elapsedMs: number }
 
 /** Shell → frame document. */
 export type HostMessage =

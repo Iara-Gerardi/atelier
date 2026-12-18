@@ -8,6 +8,7 @@ import type { Plugin } from 'vite'
 import type { RegistryEntry } from './.atelier/registry/types'
 import { buildAliases, resolveConfig, writeTsconfigPaths } from './.atelier/config'
 import { loadAtelierConfig } from './.atelier/config/load'
+import { frameVersionsPlugin } from './.atelier/config/frame-versions'
 import { renderCoveragePlugin } from './ai/tools/project-graph/coverage-plugin'
 import { scanOnChangePlugin } from './ai/tools/project-graph/scan-plugin'
 import { createTsconfigResolver } from './ai/tools/tsconfig'
@@ -278,9 +279,14 @@ export default defineConfig(async (env) => {
       renderCoveragePlugin(root), scanOnChangePlugin(root, scanOnChange), react(),
       tsconfigSyncPlugin(atelier), configWatchPlugin(configFile ? [configFile, ...dependencies.filter(dep => !dep.includes('/node_modules/'))] : []),
       tsconfigPathsPlugin(root),
+      frameVersionsPlugin(root, WORKBENCH_DIR),
     ],
     // CSS: the host's own PostCSS config (e.g. Tailwind) applies to its styles.
-    define: envDefine(env.mode, root, atelier.envPrefixes),
+    define: {
+      ...envDefine(env.mode, root, atelier.envPrefixes),
+      // Scene href matching (A10): the app's basePath and locale prefixes.
+      __ATELIER_ROUTING__: JSON.stringify(atelier.routing),
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: [

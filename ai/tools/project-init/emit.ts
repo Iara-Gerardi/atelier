@@ -3,6 +3,7 @@ import path from 'node:path'
 import { ImportRef, printJsxAttribute, printLit, type PrintContext } from './literals'
 import type { AdapterResult } from './adapters'
 import type { FramePlan } from './scenarios'
+import { printNetworkMocks } from './network-mocks'
 import { posix, sharedSourceFile } from '../project-graph/source'
 
 /**
@@ -69,7 +70,9 @@ export function emitFrame(plan: FramePlan, options: { name: string; frameFile: s
       const wrapper = adapterName(id)
       if (wrapper) element = `<${wrapper} ${printJsxAttribute('value', value, context)}>${element}</${wrapper}>`
     }
-    renders.push(`  ${JSON.stringify(planned.scenario.key)}: { description: ${JSON.stringify(planned.scenario.description)}, scenario: scenarios[${JSON.stringify(planned.scenario.key)}], render: (${bindings.length ? '{ variants }: { variants: Record<string, string> }' : ''}) => ${element} },`)
+    // Network expectations become the runtime's state mocks (one mechanism for generated and hand-written frames).
+    const network = printNetworkMocks(planned.scenario.network)
+    renders.push(`  ${JSON.stringify(planned.scenario.key)}: { description: ${JSON.stringify(planned.scenario.description)}, scenario: scenarios[${JSON.stringify(planned.scenario.key)}],${network ? ` network: ${network},` : ''} render: (${bindings.length ? '{ variants }: { variants: Record<string, string> }' : ''}) => ${element} },`)
   })
 
   const component = plan.exported === 'default' ? 'Preview' : `{ ${plan.exported} as Preview }`

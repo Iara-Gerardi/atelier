@@ -9,7 +9,7 @@ const scene: SceneDef = {
       frame: 'AuditNav',
       state: 'default',
       outcomes: [
-        { id: 'login', frame: 'AuditViewport', state: 'default', trigger: 'Click the login link', description: 'Go to login', href: '/en/login', default: true },
+        { id: 'login', frame: 'AuditViewport', state: 'default', trigger: 'Click the login link', description: 'Go to login', href: '/login', default: true },
       ],
     },
   },

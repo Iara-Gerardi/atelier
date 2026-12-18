@@ -54,4 +54,22 @@ describe('classifyOutcome', () => {
     expect(classifyOutcome(signals({ dom: dom({ suspended: true }) }))).toMatchObject({ kind: 'waiting', settled: false })
     expect(classifyOutcome(signals({ network: { blocked: [], storms: [], inFlight: 2 } }))).toMatchObject({ kind: 'waiting', settled: false })
   })
+
+  it('waits for images, fonts, the ready signal and scenario steps; a pending mock is an intentional, final wait', () => {
+    expect(classifyOutcome(signals({ pending: ['1 image(s) decoding'], quiet: false }))).toMatchObject({ kind: 'waiting', detail: '1 image(s) decoding', settled: false })
+    expect(classifyOutcome(signals({ scenario: { status: 'running', checks: [], expectsAlert: false }, quiet: false }))).toMatchObject({ kind: 'waiting', settled: false })
+    expect(classifyOutcome(signals({ network: { blocked: [], storms: [], inFlight: 0, held: 1 } }))).toMatchObject({ kind: 'waiting', settled: true })
+  })
+
+  it('reports failed scenario checks, and treats an alert the scenario expects as the intended state', () => {
+    const failed = classifyOutcome(signals({ scenario: { status: 'failed', expectsAlert: false, checks: [{ label: 'text "No channels"', ok: false, detail: 'not shown' }] } }))
+    expect(failed).toMatchObject({ kind: 'scenario-failed', detail: 'text "No channels": not shown' })
+    expect(failed.evidence).toContain('scenario failed: text "No channels" (not shown)')
+    const expected = signals({ dom: dom({ alerts: ['Could not load channels'] }), scenario: { status: 'passed', expectsAlert: true, checks: [{ label: 'role alert', ok: true }] } })
+    expect(classifyOutcome(expected).kind).toBe('ready')
+    const unexpected = signals({ dom: dom({ alerts: ['Boom'] }), scenario: { status: 'passed', expectsAlert: false, checks: [{ label: 'mounts', ok: true }] } })
+    expect(classifyOutcome(unexpected).kind).toBe('app-error')
+    // Causes still come first: an unmocked request explains a failed check.
+    expect(classifyOutcome(signals({ network: { blocked: ['GET /api'], storms: [], inFlight: 0 }, scenario: { status: 'failed', expectsAlert: false, checks: [{ label: 'x', ok: false }] } })).kind).toBe('network-blocked')
+  })
 })

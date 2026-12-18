@@ -1,7 +1,9 @@
 import { atelierDir } from '../layout'
 import path from 'node:path'
-import type { Browser, Page } from 'playwright'
+import type { Browser, Frame } from 'playwright'
 import { launchChromium } from '../browser'
+// The runtime's own classification, so receipts agree with the live frame and the overview.
+import { isProblem, type OutcomeKind } from '../../../.atelier/runtime/diagnose'
 import { scanProject } from './scan'
 import { dependencyFingerprint } from './impact'
 import { hash } from './source'
@@ -9,10 +11,35 @@ import { writeJson } from './run'
 import { coveragePlanSchema, type BranchHits, type CoveragePlan, type CoverageReceipt } from './coverage'
 import type { ProjectGraph } from './types'
 
-async function hits(page: Page): Promise<BranchHits> {
-  return page.evaluate(() => JSON.parse(JSON.stringify((globalThis as unknown as { __ATELIER_BRANCH_COVERAGE__: { hits: BranchHits } }).__ATELIER_BRANCH_COVERAGE__.hits)))
+type Recorder = { hits: BranchHits; sources: Record<string, string> }
+type FrameDiagnosis = { kind: string; detail: string; evidence: string[]; settled: boolean }
+
+
+async function hits(frame: Frame): Promise<BranchHits> {
+  return frame.evaluate(() => JSON.parse(JSON.stringify((globalThis as unknown as { __ATELIER_BRANCH_COVERAGE__?: Recorder }).__ATELIER_BRANCH_COVERAGE__?.hits ?? {})))
 }
 
+/** The frame document's diagnosis, once settled (or the last one after `timeoutMs`). */
+async function settledDiagnosis(frame: Frame, timeoutMs: number): Promise<FrameDiagnosis> {
+  const deadline = Date.now() + timeoutMs
+  let last: FrameDiagnosis | null = null
+  while (Date.now() < deadline) {
+    last = await frame.evaluate(() => (window as unknown as { __atelier?: { diagnosis(): FrameDiagnosis } }).__atelier?.diagnosis() ?? null).catch(() => null)
+    if (last?.settled) return last
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  return last ?? { kind: 'timeout', detail: `The frame document did not report within ${timeoutMs} ms`, evidence: [], settled: false }
+}
+
+/**
+ * Execute one coverage plan in the workbench. The frame runs in its own frame
+ * document with the runtime's guards (network mocks, blocked unmocked
+ * requests, storage, navigation), and a browser-level route policy also
+ * aborts every request that leaves the preview origin. Steps are scoped to
+ * the frame document's body, so portals and dialogs are reachable. The
+ * receipt fails when the frame's outcome is a problem (render error caught by
+ * the boundary, request storm, blocked network, failed scenario, timeout…).
+ */
 export async function captureFrame(browser: Browser, url: string, graph: ProjectGraph, rawPlan: CoveragePlan): Promise<CoverageReceipt> {
   const plan = coveragePlanSchema.parse(rawPlan)
   const frame = graph.frames.find(frame => frame.name === plan.frame)
@@ -29,9 +56,18 @@ export async function captureFrame(browser: Browser, url: string, graph: Project
     servedFingerprint: graph.fingerprint, loadedSources: {},
     capturedAt: new Date().toISOString(), plan: canonicalPlan, status: 'executed', assertions: 0, errors: [], hits: {}, checkpoints: [],
   }
+  const origin = new URL(url).origin
   // New context per execution prevents module-level mocks and pending work leaking between states.
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   try {
+    // Backstop for the in-frame network guard: nothing leaves the preview server.
+    await context.route('**/*', route => {
+      const target = route.request().url()
+      if (target.startsWith(origin + '/') || target.startsWith('data:') || target.startsWith('blob:')) return route.continue()
+      receipt.errors.push(`Blocked a request outside the preview: ${route.request().method()} ${target}`)
+      return route.abort('blockedbyclient')
+    })
+    // Runs in every document, including the frame document the recorder registers sources in.
     await context.addInitScript(() => {
       const recorder = {
         hits: {} as Record<string, Record<string, number>>,
@@ -52,17 +88,22 @@ export async function captureFrame(browser: Browser, url: string, graph: Project
     target.searchParams.set('state', plan.state)
     target.searchParams.set('v', Object.entries(variants).map(([key, value]) => `${key}:${value}`).join(','))
     await page.goto(target.toString(), { waitUntil: 'load', timeout: 30000 })
-    await page.locator('[data-atelier-frame]').waitFor({ state: 'visible' })
-    const rendered = await page.locator('[data-atelier-frame]').getAttribute('data-atelier-frame')
-    const state = await page.locator('[data-atelier-frame]').getAttribute('data-atelier-state')
+    const host = page.locator('iframe[data-atelier-frame-host]')
+    await host.waitFor({ state: 'attached', timeout: 30000 })
+    const rendered = await host.getAttribute('data-atelier-frame')
+    const state = await host.getAttribute('data-atelier-state')
     if (rendered !== frame.name || state !== plan.state) throw new Error(`Preview selected ${rendered}/${state}, expected ${frame.name}/${plan.state}`)
-    await page.waitForTimeout(plan.settleMs)
-    receipt.checkpoints.push({ step: 'initial', hits: await hits(page) })
+    const document = await (await host.elementHandle())!.contentFrame()
+    if (!document) throw new Error('The frame document did not load.')
+    const body = page.frameLocator('iframe[data-atelier-frame-host]').locator('body')
+    await settledDiagnosis(document, 20000)
+    if (plan.settleMs) await page.waitForTimeout(plan.settleMs)
+    receipt.checkpoints.push({ step: 'initial', hits: await hits(document) })
     for (let index = 0; index < plan.steps.length; index++) {
       const step = plan.steps[index]
       if (step.action === 'wait') await page.waitForTimeout(step.ms)
       else {
-        const locator = page.locator('[data-atelier-frame]').locator(step.selector)
+        const locator = body.locator(step.selector).first()
         if (step.action === 'click') await locator.click({ timeout: 5000 })
         if (step.action === 'fill') await locator.fill(step.value, { timeout: 5000 })
         if (step.action === 'assert-visible') { await locator.waitFor({ state: 'visible', timeout: 5000 }); receipt.assertions++ }
@@ -74,10 +115,14 @@ export async function captureFrame(browser: Browser, url: string, graph: Project
           receipt.assertions++
         }
       }
-      receipt.checkpoints.push({ step: `${index + 1}:${step.action}`, hits: await hits(page) })
+      receipt.checkpoints.push({ step: `${index + 1}:${step.action}`, hits: await hits(document) })
     }
-    receipt.hits = await hits(page)
-    receipt.loadedSources = await page.evaluate(() => (globalThis as unknown as { __ATELIER_BRANCH_COVERAGE__: { sources: Record<string, string> } }).__ATELIER_BRANCH_COVERAGE__.sources)
+    const outcome = await settledDiagnosis(document, 10000)
+    receipt.outcome = { kind: outcome.kind, detail: outcome.detail, evidence: outcome.evidence }
+    if (isProblem(outcome.kind as OutcomeKind)) receipt.errors.push(`Frame outcome ${outcome.kind}: ${outcome.detail}`)
+    else if (!outcome.settled) receipt.errors.push(`Frame did not settle: ${outcome.detail}`)
+    receipt.hits = await hits(document)
+    receipt.loadedSources = await document.evaluate(() => (globalThis as unknown as { __ATELIER_BRANCH_COVERAGE__?: Recorder }).__ATELIER_BRANCH_COVERAGE__?.sources ?? {})
     if (!receipt.loadedSources[frame.file]) throw new Error('The selected frame did not register instrumented source provenance.')
     for (const [file, digest] of Object.entries(receipt.loadedSources)) {
       if (graph.files[file] !== digest) throw new Error(`Served module ${file} differs from the scanned source. Re-run against the matching preview.`)

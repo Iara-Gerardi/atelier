@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useRef } from 'react'
-import type { StateKey } from '@/.atelier/registry/types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { StateKey } from './registry/types'
 import type { FrameInfo } from './runtime/protocol'
 import FrozenThumb from './host/FrozenThumb'
 import type { PartialVariants, VariantValues } from './variants'
 import FigmaCanvas, { type CanvasRect, type FigmaCanvasHandle } from './FigmaCanvas'
-import { useFrozenSnapshots, type SnapshotTask } from './SnapshotRenderer'
-import { cellTaskKey, layoutCanvas, LAYOUT, variantRows, type CanvasSet } from './canvasLayout'
+import { snapshotKey, useFrameVersions, useFrozenSnapshots, type SnapshotTask, type Thumbnail } from './SnapshotRenderer'
+import { layoutCanvas, LAYOUT, type CanvasSet } from './canvasLayout'
+
+function intersects(a: CanvasRect, b: { x: number; y: number; width: number; height: number }): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
 
 interface CanvasGridProps {
   entries: FrameInfo[]
@@ -48,28 +52,44 @@ export default function CanvasGrid({
   const canvasRef = useRef<FigmaCanvasHandle>(null)
   const lastFocusedSeq = useRef<number>(-1)
 
+  const layout = useMemo(() => layoutCanvas(entries), [entries])
+  const versions = useFrameVersions()
+  const [visibleRect, setVisibleRect] = useState<CanvasRect | null>(null)
+
+  // Snapshot key per cell: data version, state, the cell's variant values, viewport.
+  const snapshotKeys = useMemo(() => {
+    const keys: Record<string, string> = {}
+    for (const set of layout.sets) {
+      for (const cell of set.cells) {
+        keys[cell.taskKey] = snapshotKey(set.entry, cell.stateKey, { ...variants, ...cell.variants } as Record<string, string>)
+      }
+    }
+    return keys
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, variants, versions])
+
+  // Cells in view first, then the selected frame, then the rest in layout order (A12).
   const tasks: SnapshotTask[] = useMemo(
     () =>
-      entries.flatMap((entry) =>
-        variantRows(entry).rows.flatMap((row) =>
-          Object.keys(entry.states).map((stateKey) => ({
-            key: cellTaskKey(entry, stateKey, row),
-            frame: entry.name, state: stateKey, variants: row,
-          })),
-        ),
+      layout.sets.flatMap((set) =>
+        set.cells.map((cell) => ({
+          key: snapshotKeys[cell.taskKey],
+          frame: set.entry,
+          state: cell.stateKey,
+          variants: { ...variants, ...cell.variants } as Record<string, string>,
+          priority: visibleRect && intersects(visibleRect, cell) ? 0 : set.entry.name === selectedFrameName ? 1 : 2,
+        })),
       ),
-    [entries],
+    [layout, snapshotKeys, variants, visibleRect, selectedFrameName],
   )
 
-  const { snapshots, stage } = useFrozenSnapshots(tasks)
-  const layout = useMemo(() => layoutCanvas(entries, (key) => snapshots[key]), [entries, snapshots])
-  const measuredCount = tasks.filter((t) => Boolean(snapshots[t.key])).length
-  const allMeasured = measuredCount === tasks.length
+  const { results, stage, retry } = useFrozenSnapshots(tasks)
+  const done = tasks.filter((t) => results[t.key]?.final || results[t.key]?.exhausted).length
 
   useEffect(() => {
     if (!focusRequest || focusRequest.seq === lastFocusedSeq.current) return
     const set = layout.sets.find((s) => s.entry.name === focusRequest.frameName)
-    if (!set || !set.cells.every((cell) => snapshots[cell.taskKey])) return
+    if (!set) return
     lastFocusedSeq.current = focusRequest.seq
     const bounds: CanvasRect = {
       x: Math.max(0, set.x - 40),
@@ -78,7 +98,7 @@ export default function CanvasGrid({
       height: set.height + LAYOUT.setTitle + 80,
     }
     canvasRef.current?.focusRect(bounds)
-  }, [focusRequest, layout, snapshots])
+  }, [focusRequest, layout])
 
   if (entries.length === 0) {
     return (
@@ -96,9 +116,17 @@ export default function CanvasGrid({
         contentWidth={layout.width}
         contentHeight={layout.height}
         fitKey="frames-canvas"
-        readyToFit={allMeasured}
-        loadingLabel={`Rendering frames… ${measuredCount}/${tasks.length}`}
+        onVisibleRectChange={setVisibleRect}
       >
+        <div
+          data-canvas-interactive="true"
+          role="status"
+          aria-live="polite"
+          style={{ position: 'absolute', left: LAYOUT.pad, top: 16 }}
+          className="text-[11px] whitespace-nowrap text-gray-400"
+        >
+          {done < tasks.length ? `Capturing thumbnails… ${done}/${tasks.length}` : `${tasks.length} thumbnails`}
+        </div>
         {layout.sections.map((section) => (
           <div
             key={section.category}
@@ -112,7 +140,9 @@ export default function CanvasGrid({
           <ComponentSet
             key={set.entry.name}
             set={set}
-            snapshots={snapshots}
+            results={results}
+            snapshotKeys={snapshotKeys}
+            onRetry={retry}
             selected={selectedFrameName === set.entry.name}
             selectedStateKey={selectedStateKey}
             variants={variants}
@@ -127,7 +157,9 @@ export default function CanvasGrid({
 
 interface ComponentSetProps {
   set: CanvasSet
-  snapshots: ReturnType<typeof useFrozenSnapshots>['snapshots']
+  results: Record<string, Thumbnail>
+  snapshotKeys: Record<string, string>
+  onRetry: (key: string) => void
   selected: boolean
   selectedStateKey?: StateKey
   variants: VariantValues
@@ -135,7 +167,7 @@ interface ComponentSetProps {
   onOpenFrame?: CanvasGridProps['onOpenFrame']
 }
 
-function ComponentSet({ set, snapshots, selected, selectedStateKey, variants, onSelectFrame, onOpenFrame }: ComponentSetProps) {
+function ComponentSet({ set, results, snapshotKeys, onRetry, selected, selectedStateKey, variants, onSelectFrame, onOpenFrame }: ComponentSetProps) {
   const { entry } = set
   const firstState = set.columns[0]?.stateKey ?? ''
   const hasRowLabels = set.rowAxisLabel !== '' || set.rows.length > 1
@@ -209,42 +241,45 @@ function ComponentSet({ set, snapshots, selected, selectedStateKey, variants, on
         ))}
 
       {set.cells.map((cell) => {
-        const snap = snapshots[cell.taskKey]
+        const key = snapshotKeys[cell.taskKey]
+        const result = results[key]
         const isSelected =
           selected &&
           selectedStateKey === cell.stateKey &&
           Object.entries(cell.variants).every(([axis, value]) => variants[axis as keyof VariantValues] === value)
+        const label = [entry.name, cell.stateKey, ...Object.values(cell.variants)].join(' · ')
         return (
-          <button
-            type="button"
-            key={cell.taskKey}
-            aria-label={[entry.name, cell.stateKey, ...Object.values(cell.variants)].join(' · ')}
-            aria-pressed={isSelected}
-            onClick={() => onSelectFrame?.(entry.name, cell.stateKey, cell.variants)}
-            onDoubleClick={() => onOpenFrame?.(entry.name, cell.stateKey, cell.variants)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return
-              event.preventDefault()
-              onOpenFrame?.(entry.name, cell.stateKey, cell.variants)
-            }}
-            title={`${entry.name} · ${cell.stateKey} — Enter or double-click to open`}
-            style={{
-              position: 'absolute',
-              left: cell.x,
-              top: cell.y,
-              width: cell.width,
-              height: cell.height,
-              outline: isSelected ? `2px solid ${SELECT_COLOR}` : undefined,
-              outlineOffset: 4,
-            }}
-            className={`block p-0 text-left ${isSelected ? '' : 'hover:outline hover:outline-1 hover:outline-offset-4 hover:outline-[#0d99ff]/60'}`}
-          >
-            {snap ? (
-              <FrozenThumb html={snap.html} />
-            ) : (
-              <div style={{ width: cell.width, height: cell.height }} className="animate-pulse rounded-lg bg-gray-200/70" />
+          <div key={cell.taskKey} style={{ position: 'absolute', left: cell.x, top: cell.y, width: cell.width, height: cell.height }}>
+            <button
+              type="button"
+              aria-label={label}
+              aria-pressed={isSelected}
+              onClick={() => onSelectFrame?.(entry.name, cell.stateKey, cell.variants)}
+              onDoubleClick={() => onOpenFrame?.(entry.name, cell.stateKey, cell.variants)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                onOpenFrame?.(entry.name, cell.stateKey, cell.variants)
+              }}
+              title={`${entry.name} · ${cell.stateKey}${result && result.diagnosis.kind !== 'ready' ? ` — ${result.diagnosis.detail}` : ''} — Enter or double-click to open`}
+              style={{ width: cell.width, height: cell.height, outline: isSelected ? `2px solid ${SELECT_COLOR}` : undefined, outlineOffset: 4 }}
+              className={`block p-0 text-left ${isSelected ? '' : 'hover:outline hover:outline-1 hover:outline-offset-4 hover:outline-[#0d99ff]/60'}`}
+            >
+              <FrozenThumb result={result} box={cell} label={label} />
+            </button>
+            {result?.exhausted && (
+              <button
+                type="button"
+                data-canvas-interactive="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onRetry(key)}
+                title="Capture this thumbnail again"
+                className="absolute right-1.5 bottom-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[11px] font-medium text-gray-700 shadow hover:bg-gray-100"
+              >
+                Retry
+              </button>
             )}
-          </button>
+          </div>
         )
       })}
 

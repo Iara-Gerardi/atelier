@@ -36,7 +36,7 @@ interface ComponentState<TKeys extends VariantKey = never> {
 interface NetworkMock { url: string | RegExp; method?: string | string[]; status?: number; json?: unknown; body?: string
   headers?: Record<string, string>; delayMs?: number; pending?: boolean; error?: 'network' | 'abort'; once?: boolean
   events?: { afterMs?: number; data: unknown }[]; label?: string }
-interface Outcome { id: string; frame: string; state: StateKey; trigger: string | 'auto'; description: string
+interface Outcome { id: string; frame: string; state: StateKey; to?: string /* node id */; trigger: string | 'auto'; description: string
   href?: string; default?: boolean; set?: PartialVariants }
 interface SceneNode { frame: string; state: StateKey; outcomes?: Outcome[]; gate?: (ctx) => boolean; fallback?: string }
 interface SceneDef { initial: string; nodes: Record<string, SceneNode> }
@@ -47,7 +47,9 @@ Axis names and values come from the project: `atelier/atelier-env.d.ts` augments
 
 Rules that follow from the runtime:
 - Requests a frame makes are blocked unless a `network` mock answers them; never rely on a backend. Prefer `network` mocks for HTTP data and module mocks for server actions.
-- Unmocked navigation is logged, never followed. In scenes, give outcomes the `href` the component navigates to.
+- Unmocked navigation is logged, never followed. In scenes, give outcomes the `href` the component navigates to (locale prefix, basePath, query and `[id]` segments are normalized) and `to: '<node id>'` so the scene advances; the scene log lists ignored and no-op transitions.
+- Components dispatch outcomes with `useSceneOutcome()` from `@iaragerardi/atelier/scene` (`null` outside a scene).
+- States may declare `scenario: { steps, assert }` and `ready`; a failed step or check is the `scenario-failed` outcome in the live frame, canvas and coverage.
 - Do not import app components from `*.scene.tsx`: scene files run in the workbench document.
 - Check the outcome badge (or `data-atelier-outcome` on `iframe[data-atelier-frame-host]`) after changing a frame: `ready`/`empty`/`waiting` are fine, anything else needs fixing.
 
@@ -65,7 +67,7 @@ Atelier has two extra concepts that build on top of frames:
 
 - **StateBar vs. outcome dropdown.** The StateBar previews any of the *current rendered frame's* declared states. The outcome dropdown lists only the states that are *reachable as outcomes* from the entry node — typically a strict subset of the target frame's states. If a frame has a state that the real feature never reaches from this node, leave it out of `outcomes`; users can still preview it via the StateBar.
 
-- **Gate + fallback** is the only way to change nodes in scene mode. `gate({ variants })` runs every render of the node; when it returns false, `SceneCanvas` renders the `fallback` node's frame inline (the URL keeps the user's intended `node` so flipping a variant immediately swings the render back). Use gates for access control only.
+- **Node changes**: a dispatched outcome moves the scene to its target node (`to`, else inferred from the outcome id or its frame/state). **Gate + fallback** handles access control. `gate({ variants })` runs every render of the node; when it returns false, `SceneCanvas` renders the `fallback` node's frame inline (the URL keeps the user's intended `node` so flipping a variant immediately swings the render back). Use gates for access control only.
 
 - **Mocked Button** — `.atelier/mocks/components/ui/Button.tsx` is Vite-aliased over `@/components/ui/Button` (the same trick used for action/hook mocks). In standalone frame mode it re-exports the real Button; in scene mode it becomes the scene-aware split dropdown. **This means a component participates in scenes purely by importing `@/components/ui/Button`** — no per-frame wrapping. Use the Button primitive instead of inline `<button>` for primary actions and form submits.
 

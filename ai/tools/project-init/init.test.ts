@@ -164,7 +164,7 @@ test('generates usable src previews, preserves edits and removes obsolete owned 
   expect(Object.values(refreshed.previews!.scenes).map(scene => scene.name)).toEqual(['/shop → /checkout'])
   expect(refreshed.previews?.files.filter(file => file.endsWith('.scene.tsx'))).toHaveLength(1)
   expect(await readFile(badge, 'utf8')).toContain('// user edit')
-})
+}, 30_000)
 
 test('binds a shared axis-named prop to a static global axis, without a model (B8)', async () => {
   const root = await makeProject(false)

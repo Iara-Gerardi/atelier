@@ -56,6 +56,17 @@ export interface AtelierUserConfig {
    * (read from `.env` / `.env.local`). Default: `['NEXT_PUBLIC_']`.
    */
   envPrefixes?: string[]
+  /**
+   * The app's Next.js `basePath`. Scene outcomes match navigations with it
+   * stripped. Default: the string literal `basePath` of `next.config.*`.
+   */
+  basePath?: string
+  /**
+   * Locale prefixes (`['en', 'es']`). Scene outcomes match `/en/login` and
+   * `/login` alike. Default: the `i18n.locales` literal of `next.config.*`,
+   * plus the values of a `locale` variant axis.
+   */
+  locales?: string[]
 }
 
 /**

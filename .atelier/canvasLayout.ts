@@ -1,5 +1,5 @@
 import type { StateKey } from './registry/types'
-import type { FrameInfo } from './runtime/protocol'
+import { viewportSize, type FrameInfo } from './runtime/protocol'
 import { describeValue, variantAxes, type PartialVariants, type VariantKey, type VariantValues } from './variants'
 
 /**
@@ -14,7 +14,10 @@ import { describeValue, variantAxes, type PartialVariants, type VariantKey, type
  * - Sets are grouped into sections by category, like pages/sections of a
  *   sticker sheet, and flow left to right inside each section.
  *
- * Pure geometry: sizes come from `measure`, so it is testable without a DOM.
+ * Pure geometry, independent of captures (A12): every cell of a frame has the
+ * same fixed box (from the frame's viewport), and thumbnails scale to fit it.
+ * The canvas can be shown and navigated before any capture finishes, and
+ * nothing moves when captures arrive.
  */
 
 export const LAYOUT = {
@@ -29,7 +32,7 @@ export const LAYOUT = {
   columnHeader: 28,
   rowLabel: 112,
   maxSectionWidth: 1800,
-  placeholder: { width: 280, height: 160 },
+  cell: { width: 320, height: 200 },
   maxRows: 8,
 } as const
 
@@ -76,6 +79,14 @@ export interface CanvasLayout {
   height: number
 }
 
+/** Fixed cell box of a frame: 320×200, or the aspect ratio of its `meta.viewport`. */
+export function cellBox(entry: Pick<FrameInfo, 'viewport'>): Size {
+  const viewport = viewportSize(entry.viewport)
+  if (!viewport) return { ...LAYOUT.cell }
+  const width = viewport.width <= 480 ? 180 : viewport.width <= 900 ? 240 : LAYOUT.cell.width
+  return { width, height: Math.round((width * viewport.height) / viewport.width) }
+}
+
 export function stateLabel(key: string): string {
   return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 }
@@ -104,12 +115,12 @@ function rowLabel(variants: PartialVariants): string {
     .join(' · ')
 }
 
-function layoutSet(entry: FrameInfo, measure: (taskKey: string) => Size | undefined): Omit<CanvasSet, 'x' | 'y'> & { offsets: true } {
+function layoutSet(entry: FrameInfo): Omit<CanvasSet, 'x' | 'y'> & { offsets: true } {
   const stateKeys = Object.keys(entry.states)
   const { rows, omitted } = variantRows(entry)
   const showRowLabels = rows.length > 1 || Object.keys(rows[0]).length > 0
-  const sizeOf = (stateKey: StateKey, variants: PartialVariants) =>
-    measure(cellTaskKey(entry, stateKey, variants)) ?? LAYOUT.placeholder
+  const box = cellBox(entry)
+  const sizeOf = (_stateKey: StateKey, _variants: PartialVariants) => box
 
   const colWidths = stateKeys.map((state) => Math.max(...rows.map((row) => sizeOf(state, row).width)))
   const rowHeights = rows.map((row) => Math.max(...stateKeys.map((state) => sizeOf(state, row).height)))
@@ -170,14 +181,14 @@ interface SectionBlock {
   sets: CanvasSet[]
 }
 
-function layoutSection(category: string, group: readonly FrameInfo[], measure: (taskKey: string) => Size | undefined): SectionBlock {
+function layoutSection(category: string, group: readonly FrameInfo[]): SectionBlock {
   const sets: CanvasSet[] = []
   let rowTop: number = LAYOUT.sectionTitle
   let cursorX = 0
   let rowHeight = 0
   let width = 0
   for (const entry of group) {
-    const set = layoutSet(entry, measure)
+    const set = layoutSet(entry)
     if (cursorX > 0 && cursorX + set.width > LAYOUT.maxSectionWidth) {
       cursorX = 0
       rowTop += rowHeight + LAYOUT.setGapY
@@ -207,14 +218,14 @@ function offset(set: CanvasSet, dx: number, dy: number): CanvasSet {
  * page. The wrap width aims for a landscape canvas (about 16:10) so the
  * initial zoom-to-fit stays readable instead of producing one tall column.
  */
-export function layoutCanvas(entries: readonly FrameInfo[], measure: (taskKey: string) => Size | undefined): CanvasLayout {
+export function layoutCanvas(entries: readonly FrameInfo[]): CanvasLayout {
   const byCategory = new Map<string, FrameInfo[]>()
   for (const entry of entries) {
     const list = byCategory.get(entry.category) ?? []
     list.push(entry)
     byCategory.set(entry.category, list)
   }
-  const blocks = [...byCategory].map(([category, group]) => layoutSection(category, group, measure))
+  const blocks = [...byCategory].map(([category, group]) => layoutSection(category, group))
 
   const area = blocks.reduce((sum, b) => sum + (b.width + LAYOUT.sectionGap) * (b.height + LAYOUT.sectionGap), 0)
   const widest = blocks.reduce((max, b) => Math.max(max, b.width), 0)

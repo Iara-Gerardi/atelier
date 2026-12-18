@@ -16,6 +16,7 @@
 import { atelierDir, readPath, sourceDir } from '../../ai/tools/layout'
 import { readHostTsconfig } from '../../ai/tools/tsconfig'
 import type { AtelierUserConfig } from './define'
+import { resolveRouting, type AppRouting } from './routing'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
@@ -31,6 +32,8 @@ export interface ResolvedAtelierConfig {
   port: number
   nextShims: boolean
   envPrefixes: string[]
+  /** Next.js basePath and locales used by scene href matching. */
+  routing: AppRouting
 }
 
 /** A single mirrored mock discovered under the mocks directory. */
@@ -64,6 +67,8 @@ const userConfigSchema = z.strictObject({
   port: z.number().int().min(1).max(65535).optional(),
   nextShims: z.boolean().optional(),
   envPrefixes: z.array(z.string()).optional(),
+  basePath: z.string().optional(),
+  locales: z.array(z.string()).optional(),
 })
 
 /**
@@ -116,6 +121,7 @@ export function resolveConfig(
     port: cfg.port ?? DEFAULTS.port,
     nextShims: cfg.nextShims ?? DEFAULTS.nextShims,
     envPrefixes: cfg.envPrefixes ?? [...DEFAULTS.envPrefixes],
+    routing: resolveRouting(root, cfg),
   }
 }
 

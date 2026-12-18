@@ -137,9 +137,58 @@ export type ViewportPreset = 'auto' | 'mobile' | 'tablet' | 'desktop'
 /** `auto` fills the canvas; presets are 390×844, 768×1024 and 1280×800. */
 export type FrameViewport = ViewportPreset | { width: number; height: number }
 
+// ---------------------------------------------------------------------------
+// State scenarios: interaction steps and checks run by the frame runtime (I1)
+// ---------------------------------------------------------------------------
+
+/** How a user finds an element: by ARIA role and accessible name, or by visible text. */
+export type ScenarioLocator = { role: string; name?: string } | { text: string }
+
+export interface ScenarioStep {
+  action: 'click'
+  target: ScenarioLocator
+}
+
+export type ScenarioAssertion =
+  /** Mounted without a render error (the output may be empty). */
+  | { assert: 'mounts' }
+  /** Shows visible content. */
+  | { assert: 'visible' }
+  /** The document's visible text contains `text`. */
+  | { assert: 'text'; text: string }
+  /** An element with this role (and accessible name) is present. */
+  | { assert: 'role'; role: string; name?: string }
+  /** The target exists and is not disabled. */
+  | { assert: 'enabled'; target: ScenarioLocator }
+  /** Renders differently from another state. Recorded, not checked in the frame document. */
+  | { assert: 'differs'; from: string }
+
+/**
+ * Steps that reach a state and checks that prove it rendered. The frame
+ * runtime runs `steps` after the first render settles, then evaluates
+ * `assert`; a failed step or check makes the outcome `scenario-failed` in the
+ * live frame, the overview thumbnail and coverage receipts. Generated frames
+ * (`atelier init`) carry the full scenario (props, provenance, evidence);
+ * only `steps` and `assert` are read at runtime. Network responses belong in
+ * the state's `network`.
+ */
+export interface StateScenario {
+  steps?: readonly ScenarioStep[]
+  assert?: readonly ScenarioAssertion[]
+}
+
 export interface ComponentState<TKeys extends VariantKey = never> {
   render: (ctx: RenderContext<TKeys>) => ReactNode
   description?: string
+  /** Interaction steps and checks run after the first render (see {@link StateScenario}). */
+  scenario?: StateScenario
+  /**
+   * Explicit readiness for the overview and coverage: a CSS selector that must
+   * match, or a predicate over the frame document. Until it holds the frame
+   * counts as waiting. Default: the DOM is quiet, no mocked request is in
+   * flight, images are decoded and fonts are loaded.
+   */
+  ready?: string | ((document: Document) => boolean)
   /** Responses for this state; checked before the frame's and the project's mocks. */
   network?: readonly NetworkMock[]
   /** Initial `localStorage` / `sessionStorage` content of this state's document. */
@@ -189,10 +238,13 @@ export interface ProviderProps {
  * than the node's own. Same-frame state navigation belongs on the StateBar at
  * the top of the canvas, not in this dropdown.
  *
- * The mocked `@/components/ui/Button` reads the active node's outcomes and
- * renders a split button whose primary face keeps the real label and fires the
- * outcome marked `default: true`; the caret menu lists the others. Each
- * outcome's `state` is the initial state shown on the target `frame`.
+ * A dispatched outcome moves the scene to its target node (`to`, or the node
+ * inferred from `frame`/`state`), whose outcomes apply next. Every dispatch,
+ * ignored navigation and no-op is listed in the scene log.
+ *
+ * Components inside the frame reach the outcomes through
+ * `useSceneOutcome()` from `@iaragerardi/atelier/scene` (for example a mocked
+ * button that renders a split button; see the scenes guide).
  */
 export interface Outcome {
   id: string
@@ -200,19 +252,29 @@ export interface Outcome {
   frame: string
   /** Initial state shown on the target `frame` after dispatch. */
   state: StateKey
+  /**
+   * Node the scene moves to. Default: the node whose id is this outcome's id
+   * and shows `frame`, else the only node showing `frame` and `state`, else
+   * the only node showing `frame`. Without one the scene stays on the current
+   * node and only shows `frame`/`state`.
+   */
+  to?: string
   /** Plain-language explanation of why this outcome exists. */
   description: string
   /**
    * Plain-language description of the user action that fires this outcome.
    * The literal `'auto'` marks an outcome the frame dispatches itself (via
-   * `useSceneOutcome().dispatch`); auto outcomes are hidden from the menu.
+   * `useSceneOutcome()?.dispatch(id)`); auto outcomes are hidden from the menu.
    */
   trigger: string | 'auto'
   /**
    * Route this outcome corresponds to. Any navigation from the frame document
    * (`<Link>`, `<a>`, `router.push`, form submit, `location.assign`,
-   * `redirect()`) to this href dispatches the outcome. Matched exactly first,
-   * then by prefix.
+   * `redirect()`) that matches it dispatches the outcome. Matching ignores the
+   * app's `basePath`, a leading locale segment, trailing slashes and the
+   * hash; `[id]`, `[...slug]` and `[[...slug]]` segments match like Next.js
+   * routes; the query only counts when this href has one. `/` matches only
+   * `/`. The most specific match wins.
    */
   href?: string
   /** Primary face of the split button (one per node). */

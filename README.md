@@ -138,6 +138,8 @@ The toolbar above each frame shows the **outcome** (ready, empty, waiting, rende
 
 Limits: frame documents share the workbench's origin and main thread. A synchronous infinite loop in a frame freezes the whole tab. To give frames their own process, serve them from another site, for example `VITE_ATELIER_FRAME_ORIGIN=http://127.0.0.1:5173` while you open the workbench on `http://localhost:5173`; the dev server must answer on both names. A heartbeat then marks a hung frame *unresponsive* while the shell keeps working. Seeds and the route apply before project code runs; state and frame network mocks apply once the frame module has loaded, so requests made while modules are being imported see only the project mocks. Scene files (`*.scene.tsx`) run in the workbench document: keep them to metadata and gates, without app imports.
 
+**The canvas (overview).** Every thumbnail is captured by its own hidden frame document: the same runtime, guards, mocks, providers, route and scenario steps as the live frame, in a fresh realm, so one state's leftovers (portals, `html` classes, history changes, storage) never reach another. The document waits until it is *settled* — the same signal the live frame shows: React rendered, the DOM quiet for 150 ms, no mocked request in flight, no Suspense fallback, no short timer pending (≤ 2 s), images decoded, fonts loaded, the state's `ready` signal met and its scenario run — for at most 4 s, then snapshots itself. Thumbnails carry the outcome badge of the live frame (*render error*, *app error*, *waiting*…), from the same classification. Only settled results are cached for the session; a capture that did not settle is shown as *waiting* and retried twice with a longer budget, then offers **Retry**. A `pending: true` network mock is an intentional loading state and counts as settled. The canvas lays cells out in fixed boxes (from `meta.viewport`), shows immediately and captures the cells in view first. Editing a file recaptures only the frames that import it; editing providers, network mocks, variants or the global stylesheet recaptures everything. Thumbnails render in shadow roots with the stylesheets captured from their document (including CSS-in-JS), so host CSS and element ids stay inside the cell.
+
 ### Network mocks
 
 Declare responses per state, per frame (`meta.network`) or for the whole project (default export of `atelier/network.ts`). The first match wins, state before frame before project:
@@ -182,7 +184,6 @@ Each generated state is planned as a **scenario**: the props to pass, each with 
 
 Sample data cannot infer business constraints such as valid relationships between IDs in separate props. Navigation discovery currently uses Next.js file routes, literal React Router paths, and internal links or navigation calls with statically known destinations.
 
-The overview captures frames in a reusable, separate browser document that installs the same network, navigation and storage guards as a live frame. Thumbnails render in shadow roots styled with the stylesheets captured from that document, so host CSS stays out of the workbench. A snapshot is a DOM copy, so canvas pixels, video playback and interactive behavior may differ from the live frame. “No visible output” can mean an intentionally closed state, a provider without UI or missing input data.
 
 **Models are opt-in.** Init never sends anything because an API key happens to be in your environment. It uses a model only after `npx atelier setup` (which writes `atelier/ai.config.json`), or for one run with `--ai` or `--model <id>`; `--static` forces local analysis. Before the first request it prints the provider, the model and what it sends: route transitions, axis candidates and frame evidence, which include route paths, component and symbol names, link text and render conditions, but no file contents. Each analysis makes one bounded request with no automatic retries. The gateway model defaults to `openai/gpt-5-mini`; `ATELIER_INIT_MODEL` changes it. A model groups transitions into named flows, proposes extra frame states, and reviews (relabels or rejects) the static axis candidates; it cannot invent an axis. Missing credentials or a failed analysis leave the local results.
 
@@ -203,7 +204,7 @@ Run `npx atelier init --refresh` to redo discovery for an unchanged graph, or ad
 
 ### Frames and states
 
-A frame file exports `meta` (name, category, optional tags, variants, `network`, `route`, `viewport` and `layout: 'centered' | 'fullscreen'`) and a default object of states. A state has `render`, an optional `description`, and optional fixtures: `network`, `storage`, `cookies` and `route`. Render functions stay logic-less: call mock setters, return JSX. Anything that changes what the user sees deserves its own state. The **StateBar** above the canvas switches between them.
+A frame file exports `meta` (name, category, optional tags, variants, `network`, `route`, `viewport` and `layout: 'centered' | 'fullscreen'`) and a default object of states. A state has `render`, an optional `description`, and optional fixtures: `network`, `storage`, `cookies` and `route`. Two more fields help previews and coverage tell a finished render from an unfinished one: `ready` (a CSS selector that must match, or a predicate over the frame document) and `scenario` (`steps` such as `{ action: 'click', target: { role: 'button', name: 'General' } }`, then `assert` checks such as `{ assert: 'text', text: 'No channels' }`). The runtime runs the steps after the first render settles and evaluates the checks; a failed step or check shows as *scenario check failed* in the live frame, the canvas and coverage. Frames written by `atelier init` carry their scenarios this way, with their network expectations as the state's `network` mocks. Render functions stay logic-less: call mock setters, return JSX. Anything that changes what the user sees deserves its own state. The **StateBar** above the canvas switches between them.
 
 ### Mocks
 
@@ -240,13 +241,30 @@ const scene: SceneDef = {
 ```
 
 - An **outcome** is a transition to a *different* frame. Changing state within the same frame is the StateBar's job.
-- Navigation from the frame (`<Link>`, `<a>`, `router.push`, a form submit, `location.assign`, `redirect()`) to an outcome's `href` dispatches that outcome; a navigation no outcome matches is logged in the frame log with the candidates.
-- The primary action of a component becomes a split button that keeps its real label and fires the default outcome; the caret menu lists the node's outcomes. This works as long as the component uses `@/components/ui/Button` instead of a raw `<button>` (see [Known limitations](#known-limitations) for installed projects).
+- Navigation from the frame (`<Link>`, `<a>`, `router.push`, a form submit, `location.assign`, `redirect()`) that matches an outcome's `href` dispatches that outcome. Matching ignores the app's `basePath`, a leading locale segment (`/en/login` matches `/login`), trailing slashes and the hash; `[id]`, `[...slug]` and `[[...slug]]` match like Next.js routes; the query only counts when the outcome's `href` has one; `/` matches only `/`; the most specific outcome wins. `basePath` and the locales come from the literals in `next.config.*` and the values of a `locale` variant axis; set `basePath` / `locales` in `atelier.config.ts` when they are computed.
+- A dispatched outcome moves the scene to its target node, so a hand-written A → B → C scene advances node by node. The target is `to: '<node id>'` when set, otherwise the node whose id is the outcome id, otherwise the only node showing the outcome's `frame` and `state` (or its `frame`). Without a target node the scene stays on its node and shows the outcome's frame and state.
+- **Scene log** (scene bar): every dispatch, every navigation no outcome matched (with the candidates and the reason) and every outcome that changed nothing (*no-op*).
+- Components dispatch outcomes themselves through the public scene runtime: `import { useSceneOutcome } from '@iaragerardi/atelier/scene'`. `useSceneOutcome()` returns `null` outside a scene, otherwise `{ outcomes, dispatch(id), dispatchByHref(href) }`. Use it for `trigger: 'auto'` outcomes (for example when a mocked request resolves) or for a mocked button that turns the node's outcomes into a split button, as the example app's `@/components/ui/Button` mock does:
+
+  ```tsx
+  // atelier/mocks/components/ui/Button.tsx — mirrors @/components/ui/Button in the preview
+  import { useSceneOutcome } from '@iaragerardi/atelier/scene'
+  import { Button as Real, type ButtonProps } from '../../../../components/ui/Button'
+
+  export function Button(props: ButtonProps) {
+    const scene = useSceneOutcome()
+    const primary = scene?.outcomes.find((outcome) => outcome.default)
+    if (!primary) return <Real {...props} />
+    return <Real {...props} data-atelier-outcome={primary.id} onClick={() => scene!.dispatch(primary.id)} />
+  }
+  ```
+
+  The example app's version (`.atelier/mocks/components/ui/Button.tsx`) adds the caret menu with the other outcomes.
 - A **gate** runs on every render; when it returns `false` the scene shows the `fallback` node, and flipping the variant back restores the flow.
 
 ### Project scan
 
-`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. If a frame throws, or a frame module fails to load, the workbench shows an error for that frame and keeps working.
+`atelier scan` builds a graph of your source and the Atelier files without executing them. It reports broken scene references, mocks whose exports no longer match the real module, unknown variants, and which frames each feature uses. While the preview runs, the same scan reruns on every change; results show in the terminal and in the indicator at the bottom left of the workbench. The indicator counts every severity (“2 errors · 1 warning · 138 notes”, or “No errors · 138 notes”); notes (info findings such as unresolved CSS imports or frames without a feature) are listed collapsed in its popover. “· previews stale” means sources changed since `atelier init` generated the previews. If a frame throws, or a frame module fails to load, the workbench shows an error for that frame and keeps working.
 
 ## Mocking server actions and hooks
 
@@ -294,6 +312,8 @@ export default defineAtelierConfig({
 | `globalCss` | `app/globals.css` (`src/app/globals.css`) | Your global stylesheet, loaded into every frame. `false` to skip. |
 | `port` | `5173` | Preview port (`npx atelier preview --port` overrides it). |
 | `nextShims` | `true` | Shims for `next/navigation`, `next/link`, `next/image`, `next/headers`. |
+| `basePath` | `basePath` literal of `next.config.*` | Stripped from navigations before scene outcomes match them. |
+| `locales` | `i18n.locales` literal of `next.config.*` | Locale prefixes stripped before scene outcomes match (`/en/login` ≈ `/login`); the values of a `locale` variant axis are added. |
 | `envPrefixes` | `['NEXT_PUBLIC_']` | Env vars inlined into the preview as `process.env.*`. Like in Next.js, they become visible to anyone who can load the preview. |
 | `scanOnChange` | `true` | Rerun the scan on every change while the preview runs (`ATELIER_SCAN=0` also disables it). |
 
@@ -340,6 +360,7 @@ VS Code (`.vscode/mcp.json`):
 - **Async Server Components cannot render in a frame.** The preview runs in the browser, where React re-invokes an async component in a loop. The storm guard stops it and the outcome badge says *async component*. Frame the presentational component and pass it the data the server component would fetch.
 - **Frames share the workbench's main thread** unless you serve them from another site (see [How a frame runs](#how-a-frame-runs)).
 - **Custom interactions** can require project-specific mocks. Automatic scenes support matching internal navigation.
+- **Overview thumbnails are DOM copies.** Canvases become images (a WebGL canvas without `preserveDrawingBuffer` becomes a labelled placeholder), videos their current frame or poster, embedded pages a labelled box; interactive behavior is not captured. Each thumbnail is a fresh document, so a large canvas takes a while to fill (cells in view go first).
 - **Your PostCSS config drives your styles.** The preview uses the project's own PostCSS config (Tailwind v4 via `@tailwindcss/postcss` is tested); other CSS pipelines are untested.
 - **Some AI features use an external service.** `init --decisions jev`, `catalog` and `scan --review` call TypeSafe's Jev model and need `TYPESAFE_API_KEY`; everything else works without it.
 - **Windows:** the installed CLI uses Windows-safe paths and runs in CI (`init`, `scan`); the browser preview is tested on Linux. To develop Atelier itself, clone with `git config core.symlinks true` so `.claude/skills` resolves.

@@ -6,7 +6,8 @@
  * longer freezes the shell) and partitions their storage natively. The dev
  * server must answer on both host names.
  */
-import type { RenderRequest } from '../runtime/protocol'
+import { mergeRoute } from '../runtime/route'
+import type { FrameInfo, RenderRequest, SceneRequest } from '../runtime/protocol'
 
 const configured = (import.meta.env.VITE_ATELIER_FRAME_ORIGIN as string | undefined)?.replace(/\/$/, '')
 
@@ -27,4 +28,34 @@ export function manifestDocumentUrl(session: string): string {
 
 export function newSessionId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * The render request of one frame state. Live frames and overview captures
+ * build it here, so both render exactly the same thing.
+ */
+export function renderRequest(options: {
+  session: string
+  frame: FrameInfo
+  stateKey: string
+  variants: Record<string, string>
+  scene?: SceneRequest
+  capture?: RenderRequest['capture']
+}): RenderRequest {
+  const { frame, stateKey } = options
+  const state = frame.states[stateKey]
+  const request: RenderRequest = {
+    session: options.session,
+    file: frame.file,
+    frame: frame.name,
+    state: stateKey,
+    variants: options.variants,
+    parentOrigin: location.origin,
+    route: mergeRoute(frame.route, state?.route),
+    storage: state?.storage,
+    cookies: state?.cookies,
+  }
+  if (options.scene) request.scene = options.scene
+  if (options.capture) request.capture = options.capture
+  return request
 }
